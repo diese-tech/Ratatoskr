@@ -119,7 +119,12 @@ export function buildLeagueAccountReplacementPlan(input: AccountReplacementPlanI
       .map((row) => ({ ...row })), transactions: 'unchanged', accountObservations: 'distinct' },
   };
   const after = projectLeagueAccountReplacement(snapshot, plan);
-  const problems = auditLeagueRoster(after);
+  // Another player's existing problem is theirs to fix; block on anything new, on these accounts, or on league setup.
+  const before = new Set(auditLeagueRoster(snapshot));
+  const aboutOtherMember = (problem: string) => [...problem.matchAll(/(?:member|agent) ([^\s.,]+)/g)]
+    .some((match) => match[1] !== oldDiscordId && match[1] !== newDiscordId)
+    && !problem.includes(oldDiscordId) && !problem.includes(newDiscordId);
+  const problems = auditLeagueRoster(after).filter((problem) => !before.has(problem) || !aboutOtherMember(problem));
   if (problems.length) reject(`Account replacement cannot reconcile this league state: ${problems.join(' ')}`);
   return plan;
 }

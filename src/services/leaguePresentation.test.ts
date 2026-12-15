@@ -108,3 +108,11 @@ test('removal failures give consistent removal-specific guidance without saved-a
     assert.doesNotMatch(text, /saved action|do not repeat|UNEXPECTED_ERROR|private-value|may already/);
   }
 });
+
+test('a Discord ID containing 503 or 429 is not read as a Google or Discord outage', () => {
+  const blocked = 'Account replacement cannot reconcile this league state: Current Rosters member 1150352040242934 is not in the Discord member snapshot.';
+  assert.notEqual(savedLeagueErrorMessage(blocked), 'Discord or Google Sheets was temporarily unavailable.');
+  assert.doesNotMatch(savedLeagueErrorMessage('Discord member 4291833 has a problem.'), /asked Rat to wait/);
+  assert.equal(savedLeagueErrorMessage('Request failed with status code 503'), 'Discord or Google Sheets was temporarily unavailable.');
+  assert.match(savedLeagueErrorMessage('Request failed with status code 429'), /asked Rat to wait/);
+});

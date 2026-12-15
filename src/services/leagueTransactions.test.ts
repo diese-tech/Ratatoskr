@@ -485,9 +485,24 @@ test('departure fails closed when fresh Discord absence cannot be confirmed', as
   f.db.close();
 });
 
-test('departure still blocks unrelated absent roster members', async () => {
+test('departure is not blocked by other players who also left, but does not report a clean roster', async () => {
   const f = fixture();
-  f.current.discordMembers = [];
+  f.current.discordMembers = f.current.discordMembers.filter((member) => member.discordId !== 'one' && member.discordId !== 'two');
+  const result = await executeLeagueTransaction({
+    db: f.db, operationScope: f.db, guildId: 'guild', actorUserId: 'admin', actorName: 'Admin',
+    freeAgentRoleId: 'free-agent', now: new Date('2026-09-30T17:00:00-04:00'), sheets: f.sheets, discord: f.discord,
+    buildPlan: (current) => buildDeparturePlan(current, 'one'),
+  });
+  assert.equal(getLeagueTransaction(f.db, result.reference)?.kind, 'departure');
+  assert.equal(f.events.includes('sheet-apply'), true);
+  assert.equal(hasSuccessfulLeagueAudit(f.db, 'guild', '2026-09-30'), false, 'two is still absent');
+  f.db.close();
+});
+
+test('departure still blocks a roster problem that is not another departure', async () => {
+  const f = fixture();
+  f.current.discordMembers = f.current.discordMembers.filter((member) => member.discordId !== 'one');
+  f.current.publicRosters.Vanaheim!.teams.B = ['Wrong'];
   const reference = await executeLeagueTransaction({
     db: f.db, operationScope: f.db, guildId: 'guild', actorUserId: 'admin', actorName: 'Admin',
     freeAgentRoleId: 'free-agent', now: new Date('2026-09-30T17:00:00-04:00'), sheets: f.sheets, discord: f.discord,

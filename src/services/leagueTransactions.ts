@@ -441,7 +441,7 @@ export async function executeLeagueTransaction(input: ExecuteLeagueTransactionIn
       auditLeagueRoster(loaded.snapshot,
         plan.kind === 'reinstatement' ? { allowReinstatementMemberId: plan.playerIds[0] }
           : plan.kind === 'departure' || plan.kind === 'self-drop'
-          ? { allowAbsentRosterMemberId: plan.playerIds[0] }
+          ? { allowAbsentRosterMemberId: plan.playerIds[0], allowAbsentMembers: true }
           : plan.kind === 'rename'
             ? { allowDiscordNameRepairMemberId: plan.playerIds[0] }
             : {}),
@@ -455,7 +455,10 @@ export async function executeLeagueTransaction(input: ExecuteLeagueTransactionIn
       );
     }
     const auditPassDeferredUntilMutation = plan.kind === 'rename' || plan.kind === 'reinstatement' || outgoingPlayerIsAbsent;
-    if (!auditPassDeferredUntilMutation) {
+    // Other departed players were tolerated above, so this exit must not report the whole roster as clean.
+    const otherPlayersAbsent = (plan.kind === 'departure' || plan.kind === 'self-drop')
+      && auditLeagueRoster(loaded.snapshot, { allowAbsentRosterMemberId: plan.playerIds[0] }).length > 0;
+    if (!auditPassDeferredUntilMutation && !otherPlayersAbsent) {
       recordLeagueAudit(input.db, { guildId: input.guildId, auditDate, status: 'passed', issues: [] });
     }
     try {
@@ -463,7 +466,7 @@ export async function executeLeagueTransaction(input: ExecuteLeagueTransactionIn
     } catch (error) {
       throw openReconciliationTicket(input, auditDate, error);
     }
-    if (!auditPassDeferredUntilMutation) resolveOpenLeagueReconciliationTickets(input.db, input.guildId);
+    if (!auditPassDeferredUntilMutation && !otherPlayersAbsent) resolveOpenLeagueReconciliationTickets(input.db, input.guildId);
     if (input.expectedPlanFingerprint
       && leagueTransactionPlanFingerprint(plan) !== input.expectedPlanFingerprint) {
       throw new LeagueTransactionPreviewChangedError(plan);
@@ -611,7 +614,7 @@ export async function executeLeagueTransaction(input: ExecuteLeagueTransactionIn
         throw errorWithReference(error, reference);
       }
     }
-    if (auditPassDeferredUntilMutation) {
+    if (auditPassDeferredUntilMutation && !otherPlayersAbsent) {
       recordLeagueAudit(input.db, { guildId: input.guildId, auditDate, status: 'passed', issues: [] });
       resolveOpenLeagueReconciliationTickets(input.db, input.guildId);
     }

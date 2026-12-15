@@ -120,7 +120,11 @@ function canonicalNames(snapshot: LeagueSnapshot): Map<string, string> {
 
 export function auditLeagueRoster(
   snapshot: LeagueSnapshot,
-  options: { allowAbsentRosterMemberId?: string; allowDiscordNameRepairMemberId?: string; allowReinstatementMemberId?: string } = {},
+  options: {
+    allowAbsentRosterMemberId?: string; allowDiscordNameRepairMemberId?: string; allowReinstatementMemberId?: string;
+    /** Other players who left the server are their own exits; they do not make this exit unsafe. */
+    allowAbsentMembers?: boolean;
+  } = {},
 ): string[] {
   const issues: string[] = [];
   const activeTeams = snapshot.teams.filter((team) => team.active);
@@ -274,7 +278,7 @@ export function auditLeagueRoster(
   }
   for (const row of snapshot.rosters) {
     if (isLayeredDivision(row.division) && rosterById.has(row.discordId)) continue;
-    if (!memberById.has(row.discordId) && row.discordId !== options.allowAbsentRosterMemberId) {
+    if (!memberById.has(row.discordId) && row.discordId !== options.allowAbsentRosterMemberId && !options.allowAbsentMembers) {
       issues.push(`Current Rosters member ${row.discordId} is not in the Discord member snapshot.`);
     }
   }
@@ -288,7 +292,7 @@ export function auditLeagueRoster(
     const member = memberById.get(row.discordId);
     if (!member) {
       // A departing free agent on a Niflheim team is the exit being processed (#200).
-      if (row.discordId !== options.allowAbsentRosterMemberId) issues.push(`Current free agent ${row.discordId} is not in the Discord member snapshot.`);
+      if (row.discordId !== options.allowAbsentRosterMemberId && !options.allowAbsentMembers) issues.push(`Current free agent ${row.discordId} is not in the Discord member snapshot.`);
       continue;
     }
     const divisionRoleId = activeTeams.find((team) => team.division === row.division)?.divisionRoleId;
