@@ -31,7 +31,8 @@ export function leagueOpsRepairAction(finding: string): LeagueAuditResolutionAct
   return control?.id.split(':').at(-1) as LeagueAuditResolutionAction | undefined;
 }
 export type ReviewAccountReplacementPreview = AccountReplacementPreview & { roleLabels?: Record<string, string> };
-export type LeagueOpsIssue = { key: string; finding: string; oldDiscordId?: string; requiresManualReview?: boolean };
+// noAccountChange: a free agent whose only team is in Niflheim can leave or self-drop, but an account swap needs a primary team.
+export type LeagueOpsIssue = { key: string; finding: string; oldDiscordId?: string; noAccountChange?: boolean; requiresManualReview?: boolean };
 export type LeagueOpsOperation = { reference: string; type: string; status: string; action: string; targets: string[];
   actor: string; createdAt: string; attempts: number; error: string; next: string; canRepreview: boolean; canRecover: boolean; historyDetails?: string[]; linkedReferences?: string[] };
 export type LeagueOpsSnapshot = { issues: LeagueOpsIssue[]; operations: LeagueOpsOperation[]; checkDetails?: string[]; draftNeedsAttention?: boolean };
@@ -181,13 +182,13 @@ export class LeagueOpsReviewService {
       const state = id ? getVerifiedLeagueMember(db, guildId, id) : undefined;
       const membership = id && state ? currentLeagueMembership(state, id) : undefined;
       return { key: `${entry.resourceKey}:${index}`, finding,
-        ...(id && state && !state.member && (membership?.primary || membership?.layered) && leagueFindingKind(finding) === 'departed' ? { oldDiscordId: id } : {}),
+        ...(id && state && !state.member && (membership?.primary || membership?.layered) && leagueFindingKind(finding) === 'departed' ? { oldDiscordId: id, ...(membership.primary ? {} : { noAccountChange: true }) } : {}),
         ...(id && (!state || (!state.member && !membership)) ? { requiresManualReview: true } : {}) };
     })), operations };
   }
   async previewReplacement(actor: string, issueKey: string, oldId: string, newId: string): Promise<ReviewAccountReplacementPreview> {
     const current = await this.snapshot(actor);
-    if (!current.issues.some(issue => issue.key === issueKey && issue.oldDiscordId === oldId))
+    if (!current.issues.some(issue => issue.key === issueKey && issue.oldDiscordId === oldId && !issue.noAccountChange))
       throw new LeagueMutationValidationError('This player’s account or roster problem changed. Refresh Roster problems before choosing an account change.');
     const preview = await this.input.replacement.preview(actor, oldId, newId);
     await this.authorize(actor);

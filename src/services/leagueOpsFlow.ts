@@ -151,7 +151,7 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
   const replacement = action<LeagueOpsPanelData>()(async event => {
     if (event.session.data.busy || event.session.data.replacement || event.session.data.transaction) return;
     const issue = event.session.data.selectedIssue;
-    if (!issue?.oldDiscordId) return;
+    if (!issue?.oldDiscordId || issue.noAccountChange) return;
     if (event.kind !== EventKind.ModalSubmit) {
       await event.ui.showModal(modal({ title: 'Player changed Discord account' },
         input({ id: 'old', label: 'Old rostered Discord ID', value: issue.oldDiscordId, required: true, minLength: 16, maxLength: 20 }),
@@ -325,12 +325,13 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
     const finding = data.selectedIssue?.finding;
     const fix = data.selectedIssue?.requiresManualReview ? undefined : leagueOpsRepairAction(finding ?? '');
     const departed = !!data.selectedIssue?.oldDiscordId;
+    const accountChange = departed && !data.selectedIssue?.noAccountChange;
     return view({}, container({ color: 0x2f6844 },
       text({ title: leagueOpsText(finding ? leagueFindingTitle(finding) : 'League tools · Roster problem', 200) },
         leagueOpsText(finding ? leagueFindingBody(finding) : 'Choose a current roster problem.')),
-      text(departed ? 'What happened?\n- Same player, new Discord account: press Player changed Discord account.\n- They left the league: press Player left the league.\n- They dropped themselves: press Player self-dropped.\nEach one shows you the changes before anything happens.'
+      text(departed ? 'What happened?\n' + (accountChange ? '- Same player, new Discord account: press Player changed Discord account.\n' : '') + '- They left the league: press Player left the league.\n- They dropped themselves: press Player self-dropped.\nEach one shows you the changes before anything happens.'
         : leagueFixExplanation(fix)),
-      ...(departed ? [row({}, kit.Button({ label: 'Player changed Discord account', disabled: !!data.queued, onClick: replacement }),
+      ...(departed ? [row({}, ...(accountChange ? [kit.Button({ label: 'Player changed Discord account', disabled: !!data.queued, onClick: replacement })] : []),
         kit.Button({ label: 'Player left the league', disabled: !!data.queued, onClick: departure }),
         kit.Button({ label: 'Player self-dropped', disabled: !!data.queued, onClick: selfDrop }))] : []),
       ...(!departed && fix ? [row({}, kit.Button({ label: leagueFixLabel(fix), disabled: !!data.queued, onClick: repairPreview }))] : []),

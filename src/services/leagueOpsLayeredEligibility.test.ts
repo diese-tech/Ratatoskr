@@ -370,7 +370,11 @@ test('Niflheim free agent who left gets a quiet departure that ends both members
     const issues = (await f.service.snapshot('admin')).issues;
     const issue = issues.find(issue => leagueFindingKind(issue.finding) === 'departed')!;
     assert.equal(issue.oldDiscordId, 'one');
+    // An account swap needs a primary team, so it is not offered (Codex P2 on #223).
+    await assert.rejects(() => f.service.previewReplacement('admin', issue.key, 'one', newId), /problem changed/);
     ui = await panel(f, issue.key);
+    assert.equal(controls(ui.edits.at(-1)).some(control => control.label === replacementLabel), false);
+    assert.doesNotMatch(JSON.stringify(ui.edits.at(-1)), /new Discord account/);
     await ui.click('Player left the league');
     await until(() => JSON.stringify(ui!.edits.at(-1)).includes('Review every change'));
     assert.match(JSON.stringify(ui.edits.at(-1)), /Niflheim/);
