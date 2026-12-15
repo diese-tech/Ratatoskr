@@ -283,6 +283,26 @@ for (const kind of ['departure', 'self-drop'] as const) for (const layered of [f
   });
 }
 
+// Codex P1 on #221: switching the announcement while the approval popup is open must not let that popup approve the other variant.
+test('approval popup opened before the announcement switch cannot approve the switched departure', async () => {
+  const f = await leagueOpsReviewFixture(); let ui: Awaited<ReturnType<typeof panel>> | undefined;
+  try {
+    configure(f, false, false); f.members.delete(newId); await f.recheck();
+    const issue = (await f.service.snapshot('admin')).issues.find(item => item.oldDiscordId === 'one')!;
+    ui = await panel(f, issue.key);
+    await ui.click('Player left the league');
+    await until(() => JSON.stringify(ui!.edits.at(-1)).includes('Review every change'));
+    await ui.click('Approve player change');
+    const announcedPopup = ui.modals.at(-1)!.custom_id;
+    await ui.click('Don’t announce (season’s over)');
+    await until(() => JSON.stringify(ui!.edits.at(-1)).includes('No public announcement will be posted'));
+    await ui.dispatch(announcedPopup, EventKind.ModalSubmit, { confirm: 'CONFIRM' });
+    assert.equal((f.db.prepare("SELECT count(*) n FROM league_jobs WHERE type='transaction'").get() as { n: number }).n, 0);
+    assert.match(JSON.stringify(ui.edits.at(-1)), /The review changed after that popup opened, so nothing was saved/);
+    assert.equal(f.gateway.writes.length, 0);
+  } finally { ui?.runtime.stopSweeper(); f.close(); }
+});
+
 // #219: every way out of an unapproved departure review says nothing was saved, and none of them saves anything.
 for (const exit of ['popup dismissed', 'wrong text', 'Roster problems', 'Saved actions', 'Check details'] as const) {
   test(`unapproved departure is never silently dropped: ${exit}`, async () => {
