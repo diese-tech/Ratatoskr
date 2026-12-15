@@ -86,3 +86,15 @@ test('account replacement carries a Niflheim row, its public cell and its roles 
   assert.deepEqual(plan.publicChanges.map((change) => `${change.division}:${change.group}:${change.to}`), ['Svartalfheim:A:One New', 'Niflheim:N:One New']);
   assert.deepEqual(plan.roles[0]?.add, ['a', 'division', 'n', 'division-n']);
 });
+
+test('another player who already left does not block an account replacement, but a new problem still does', () => {
+  const input = accountReplacementFixture();
+  input.snapshot.discordMembers = input.snapshot.discordMembers.filter((member) => member.discordId !== 'two');
+  const plan = buildLeagueAccountReplacementPlan(input);
+  assert.equal(plan.rosterAfter.discordId, 'new');
+
+  const conflicting = accountReplacementFixture();
+  conflicting.snapshot.discordMembers = conflicting.snapshot.discordMembers.filter((member) => member.discordId !== 'two');
+  conflicting.snapshot.publicRosters.Vanaheim!.teams.B = [];
+  assert.throws(() => buildLeagueAccountReplacementPlan(conflicting), /cannot reconcile/);
+});

@@ -44,9 +44,9 @@ export function savedLeagueErrorMessage(message: string | null | undefined): str
     return 'This player needs to be on exactly one team in our records. An admin needs to fix that in the league spreadsheet.';
   if (/permission|authorization|access.*(denied|revoked)|not editable|role hierarchy|privileged|integration-owned/i.test(message))
     return 'The person or Rat no longer has the access needed for this action. Ask an admin to check permissions.';
-  if (/429|quota|rate.?limit|throttl|cooldown|asked.*wait/i.test(message))
+  if (/\b429\b|quota|rate.?limit|throttl|cooldown|asked.*wait/i.test(message))
     return 'Discord or Google Sheets asked Rat to wait. Check the saved action’s status with staff; do not repeat it.';
-  if (/503|temporarily unavailable/i.test(message)) return 'Discord or Google Sheets was temporarily unavailable.';
+  if (/\b503\b|temporarily unavailable/i.test(message)) return 'Discord or Google Sheets was temporarily unavailable.';
   if (/Only a proven pre-write blocked transaction can receive a fresh preview\./.test(message))
     return 'Rat cannot show a new preview for this saved action. Ask staff to check its status and records; do not repeat it.';
   if (/preview|fingerprint|changed.*(writing|confirmation)|source changed/i.test(message))
@@ -167,7 +167,7 @@ export function leagueFixExplanation(action: string | undefined): string {
 export function leagueRemovalErrorMessage(message: string): string {
   if (/permission|access|hierarchy|privileged|not editable|integration-owned/i.test(message))
     return 'Rat could not remove this item. Ask an admin to check Rat’s permissions and role order, then review the remaining items before running removal again.';
-  if (/429|quota|rate.?limit|throttl/i.test(message))
+  if (/\b429\b|quota|rate.?limit|throttl/i.test(message))
     return 'Discord asked Rat to wait. Wait, then review the remaining items before running removal again.';
   return 'Rat could not confirm this item was removed. Check whether it still exists in Discord, then review the remaining items before running removal again.';
 }
