@@ -328,7 +328,7 @@ export function buildLeagueAnnouncement(plan: LeagueMutationPlan, actorName: str
     ...roleIds.map(mention),
     ...plan.playerIds.filter((id) => present.has(id)).map((id) => `<@${id}>`),
   ].join(' ');
-  if (plan.kind === 'rename') return undefined;
+  if (plan.kind === 'rename' || plan.announce === false) return undefined;
   if (plan.kind === 'trade') {
     const [firstTeam, secondTeam] = plan.teams;
     return {

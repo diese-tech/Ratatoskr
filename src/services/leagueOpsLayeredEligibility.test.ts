@@ -22,7 +22,7 @@ import { type LeagueJobType, getLeagueJob } from '../db/repositories/leagueJobs.
 async function leagueOpsReviewFixture() {
   const db = openDatabase(':memory:');
   const sources = accountReplacementSources();
-  let allowed = true;
+  let allowed = true; let announcements = 0;
   const authorize = async () => { if (!allowed) throw Error('Permission revoked'); return 'Admin'; };
   let worker: LeagueJobWorker;
   const replacement = new LeagueAccountReplacementService({ ...sources, db, operationScope: db, guildId: 'g', freeAgentRoleId: 'fa',
@@ -39,7 +39,7 @@ async function leagueOpsReviewFixture() {
       discord: { getMembers: async () => [...sources.members.values()], validateMemberAbsent: async id => { if (sources.members.has(id)) throw Error('Player returned'); },
         validateRoleState: async () => {}, validateDisplayName: async () => {},
         applyRoleChange: async change => { const member = sources.members.get(change.discordId)!; member.roleIds = member.roleIds.filter(id => !change.remove.includes(id)).concat(change.add); },
-        rollbackRoleChange: async () => {}, findAnnouncement: async () => undefined, announce: async () => 'notice' } });
+        rollbackRoleChange: async () => {}, findAnnouncement: async () => undefined, announce: async () => { announcements++; return 'notice'; } } });
   };
   handlers['account-replacement'] = (job, phase) => replacement.execute(job, phase);
   worker = new LeagueJobWorker(db, 'g', handlers, job => replacement.recover(job));
@@ -60,7 +60,7 @@ async function leagueOpsReviewFixture() {
     beginDirtyLeagueAudit(db, { guildId: 'g', runReference: reference, result: 'dirty', trigger: 'scheduled', findings, runAt: new Date().toISOString() });
   };
   await recheck();
-  return { ...sources, db, service, worker, replacement, recheck, deny: () => { allowed = false; },
+  return { ...sources, db, service, worker, replacement, recheck, deny: () => { allowed = false; }, announcements: () => announcements,
     close: () => { worker.stop(); db.close(); } };
 }
 
@@ -214,7 +214,7 @@ for (const invalid of ['missing-name', 'duplicate-name', 'duplicate-primary', 'd
 }
 
 for (const kind of ['departure', 'self-drop'] as const) for (const layered of [false, true]) {
-  for (const withReplacement of [false, true]) test(`contextual ${kind} through real UI and worker: layered=${layered}, replacement=${withReplacement}`, async () => {
+  for (const withReplacement of [false, true]) for (const quiet of kind === 'departure' ? [false, true] : [false]) test(`contextual ${kind} through real UI and worker: layered=${layered}, replacement=${withReplacement}, quiet=${quiet}`, async () => {
     const f = await leagueOpsReviewFixture(); let ui: Awaited<ReturnType<typeof panel>> | undefined;
     try {
       configure(f, layered, false); f.members.delete(newId);
@@ -249,6 +249,11 @@ for (const kind of ['departure', 'self-drop'] as const) for (const layered of [f
       const copy = JSON.stringify(ui.edits.at(-1));
       assert.match(copy, kind === 'departure' ? /inactive/ : /this season and next season/);
       if (layered) assert.match(copy, /Niflheim/);
+      if (quiet) {
+        await ui.click('Don’t announce (season’s over)');
+        await until(() => JSON.stringify(ui!.edits.at(-1)).includes('No public announcement will be posted'));
+        assert.equal(f.gateway.writes.length, 0);
+      } else assert.equal(controls(ui.edits.at(-1)).some(c => c.label === 'Don’t announce (season’s over)'), kind === 'departure');
       await ui.click('Approve player change');
       const confirm = ui.modals.at(-1)!.custom_id;
       await ui.dispatch(confirm, EventKind.ModalSubmit, { confirm: 'CONFIRM' });
@@ -269,6 +274,9 @@ for (const kind of ['departure', 'self-drop'] as const) for (const layered of [f
       assert.equal(after.snapshot.names.find(row => row.discordId === 'one' && row.nameStatus === 'Current Discord Name')!.leagueStatus,
         kind === 'departure' ? 'Inactive' : 'Suspended - Self-Drop (Current + Next Season)');
       if (withReplacement) assert.ok(after.snapshot.rosters.some(row => row.discordId === replacementId));
+      // A season-end departure still writes history; it just never posts publicly.
+      assert.equal(f.announcements(), quiet ? 0 : 1);
+      assert.ok(f.gateway.rows('admin', 'Transaction History').length > 0);
       await ui.click('Close panel');
       assert.equal(getLeagueJob(f.db, jobs[0]!.reference)?.status, 'COMPLETED');
     } finally { ui?.runtime.stopSweeper(); f.close(); }

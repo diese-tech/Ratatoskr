@@ -78,6 +78,8 @@ export type LeagueMutationPlan = {
   teams: LeagueTeam[];
   players: string[];
   playerIds: string[];
+  /** false: record the change in sheets, roles and history, but post no public announcement (season-end departures). */
+  announce?: false;
 };
 
 export const SELF_DROP_LEAGUE_STATUS = 'Suspended - Self-Drop (Current + Next Season)';

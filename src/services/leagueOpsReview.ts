@@ -35,6 +35,7 @@ export type LeagueOpsIssue = { key: string; finding: string; oldDiscordId?: stri
 export type LeagueOpsOperation = { reference: string; type: string; status: string; action: string; targets: string[];
   actor: string; createdAt: string; attempts: number; error: string; next: string; canRepreview: boolean; canRecover: boolean; historyDetails?: string[]; linkedReferences?: string[] };
 export type LeagueOpsSnapshot = { issues: LeagueOpsIssue[]; operations: LeagueOpsOperation[]; checkDetails?: string[]; draftNeedsAttention?: boolean };
+export type LeagueOpsExitKind = 'departure' | 'departure-quiet' | 'self-drop';
 export type ReviewTransactionPreview = { originalReference?: string; exit?: { issueKey: string; finding: string; playerId: string }; selections: string; fingerprint: string; approval: string; plan: LeagueMutationPlan };
 export type ReviewRepairPreview = { issueKey: string; finding: string; action: LeagueAuditResolutionAction; fingerprint: string; approvalReference: string; description: string };
 export type ReviewRecoveryPreview = { reference: string; type: 'repair' | 'account-replacement'; fingerprint: string; approvalReference: string; description: string; canConfirm: boolean };
@@ -209,12 +210,12 @@ export class LeagueOpsReviewService {
     await this.authorize(actor);
     return { originalReference: reference, selections, fingerprint: leagueTransactionPlanFingerprint(plan), approval: randomUUID(), plan };
   }
-  async previewExit(actor: string, issue: LeagueOpsIssue, kind: 'departure' | 'self-drop', replacementId?: string): Promise<ReviewTransactionPreview> {
+  async previewExit(actor: string, issue: LeagueOpsIssue, kind: LeagueOpsExitKind, replacementId?: string): Promise<ReviewTransactionPreview> {
     const current = await this.snapshot(actor);
     if (!issue.oldDiscordId || issue.requiresManualReview || !current.issues.some(item => item.key === issue.key
       && item.finding === issue.finding && item.oldDiscordId === issue.oldDiscordId && !item.requiresManualReview))
       throw new LeagueMutationValidationError('This player’s roster problem changed. Reload saved status and select the problem again.');
-    if (!['departure', 'self-drop'].includes(kind) || (replacementId && !/^\d{16,20}$/.test(replacementId)))
+    if (!['departure', 'departure-quiet', 'self-drop'].includes(kind) || (replacementId && !/^\d{16,20}$/.test(replacementId)))
       throw new LeagueMutationValidationError('Choose a valid exit and exact replacement Discord ID.');
     const selections = JSON.stringify([kind, issue.oldDiscordId, replacementId ?? null]);
     const plan = await this.input.previewTransaction(selections, issue.oldDiscordId);
@@ -230,7 +231,7 @@ export class LeagueOpsReviewService {
     if (preview.exit) {
       const current = await this.snapshot(actor);
       const tuple = JSON.parse(preview.selections) as unknown[];
-      if (!['departure', 'self-drop'].includes(String(tuple[0])) || tuple[1] !== preview.exit.playerId
+      if (!['departure', 'departure-quiet', 'self-drop'].includes(String(tuple[0])) || tuple[1] !== preview.exit.playerId
         || !current.issues.some(item => item.key === preview.exit!.issueKey && item.finding === preview.exit!.finding
           && item.oldDiscordId === preview.exit!.playerId && !item.requiresManualReview))
         throw new LeagueMutationValidationError('The player’s roster problem changed. Request a fresh preview.');
