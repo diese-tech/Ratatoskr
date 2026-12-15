@@ -4,7 +4,7 @@ import { EventKind, action, container, flow, input, modal, policy, row, screen, 
 import { LeagueJobBlockedError } from './leagueJobWorker.js';
 import { LeagueMutationValidationError } from '../domain/leagueOperations.js';
 import { leagueOpsText, type LeagueOpsIssue, type LeagueOpsOperation, type LeagueOpsReviewService,
-  leagueOpsRepairAction, type LeagueOpsSnapshot, type ReviewAccountReplacementPreview, type ReviewTransactionPreview, type ReviewRepairPreview, type ReviewRecoveryPreview } from './leagueOpsReview.js';
+  leagueOpsRepairAction, type LeagueOpsExitKind, type LeagueOpsSnapshot, type ReviewAccountReplacementPreview, type ReviewTransactionPreview, type ReviewRepairPreview, type ReviewRecoveryPreview } from './leagueOpsReview.js';
 import { LeagueAuditRepairNoWriteError } from './leagueAuditResolution.js';
 import { draftPickVerificationText } from './draftPickTracking.js';
 import { leagueFindingBody, leagueFindingTitle } from './leagueAuditPresentation.js';
@@ -70,7 +70,7 @@ export function leagueOpsPreviewText(data: DeepReadonly<Pick<LeagueOpsPanelData,
   const roleName = (id: string) => plan?.teams.find(team => team.teamRoleId === id)?.teamRole
     ?? plan?.teams.find(team => team.divisionRoleId === id)?.division ?? 'Free Agent';
   return plan ? [`${leagueActionLabel(plan.kind)}: ${plan.players.join(' / ')}`, ...plan.publicChanges.map(c => `${c.division} / ${c.group}: ${c.from || 'empty'} → ${c.to || 'empty'}`),
-    ...(data.transaction!.exit ? [plan.kind === 'self-drop' ? 'Mark the player suspended for this season and next season. They do not become a Free Agent.' : 'Mark the player inactive. They do not become a Free Agent.', 'End all listed memberships. Preserve identity, name history and original draft attribution.', ...(plan.players[1] ? [`Replacement: ${plan.players[1]} joins ${plan.teams[0]!.franchise} (${plan.teams[0]!.division}).`] : []), ...plan.discordRoleChanges.map(change => `Discord roles for ${plan.players[plan.playerIds.indexOf(change.discordId)]}: add ${change.add.map(roleName).join(', ') || 'none'}; remove ${change.remove.map(roleName).join(', ') || 'none'}.`), 'Record one approved transaction and its public notice/history.'] : [`Earlier action needing review: ${data.transaction!.originalReference}.`, 'This shows a new preview. Rat will not run the earlier action again.'])].join('\n') : 'No approved preview is available.';
+    ...(data.transaction!.exit ? [plan.kind === 'self-drop' ? 'Mark the player suspended for this season and next season. They do not become a Free Agent.' : 'Mark the player inactive. They do not become a Free Agent.', 'End all listed memberships. Preserve identity, name history and original draft attribution.', ...(plan.players[1] ? [`Replacement: ${plan.players[1]} joins ${plan.teams[0]!.franchise} (${plan.teams[0]!.division}).`] : []), ...plan.discordRoleChanges.map(change => `Discord roles for ${plan.players[plan.playerIds.indexOf(change.discordId)]}: add ${change.add.map(roleName).join(', ') || 'none'}; remove ${change.remove.map(roleName).join(', ') || 'none'}.`), plan.announce === false ? 'Record one approved transaction in history. No public announcement will be posted.' : 'Record one approved transaction and its public notice/history.'] : [`Earlier action needing review: ${data.transaction!.originalReference}.`, 'This shows a new preview. Rat will not run the earlier action again.'])].join('\n') : 'No approved preview is available.';
 }
 export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id: string) => void = () => {}) {
   const run = (event: ActionEvent<LeagueOpsPanelData>, work: () => Promise<Partial<LeagueOpsPanelData>>, readOnly = false, loading = 'Checking the latest league records…') => {
@@ -178,7 +178,7 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
   const exitReplacement = action<LeagueOpsPanelData>()(async event => {
     const { busy, queued, transaction, selectedIssue: issue } = event.session.data;
     if (busy || queued || !transaction?.exit || !issue?.oldDiscordId) return;
-    const [kind, , current] = JSON.parse(transaction.selections) as ['departure' | 'self-drop', string, string | null];
+    const [kind, , current] = JSON.parse(transaction.selections) as [LeagueOpsExitKind, string, string | null];
     if (event.kind !== EventKind.ModalSubmit) {
       await event.ui.showModal(modal({ title: 'Replacement player' },
         text('This only updates the review. Nothing is saved until you approve the change. Leave it blank for no replacement.'),
@@ -188,6 +188,17 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
     const replacementId = String(event.inputs?.replacement ?? '').trim();
     run(event, async () => ({ ...clearedPreview, transaction: await service.previewExit(event.actorId, issue, kind, replacementId || undefined),
       notice: `${replacementId ? 'Replacement added' : 'No replacement'}. Review every change below. Nothing has changed yet.` }));
+  });
+  // Season-end departures: switch the same review between announced and not announced. Never saves.
+  const toggleAnnouncement = action<LeagueOpsPanelData>()(event => {
+    const { busy, queued, transaction, selectedIssue: issue } = event.session.data;
+    if (busy || queued || !transaction?.exit || !issue?.oldDiscordId) return;
+    const [kind, , replacementId] = JSON.parse(transaction.selections) as [LeagueOpsExitKind, string, string | null];
+    if (kind === 'self-drop') return;
+    const quiet = kind === 'departure';
+    run(event, async () => ({ ...clearedPreview, transaction: await service.previewExit(event.actorId, issue, quiet ? 'departure-quiet' : 'departure', replacementId ?? undefined),
+      notice: quiet ? 'No announcement: this departure will be recorded without a public post. Nothing has changed yet.'
+        : 'This departure will be announced publicly. Nothing has changed yet.' }));
   });
   const departure = exitPreview('departure');
   const selfDrop = exitPreview('self-drop');
@@ -355,6 +366,7 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
     ...(data.recovery && !data.recovery.canConfirm ? [text('Fix the problems listed above first. This action can be closed once Discord and our records agree.')] : []),
     row({}, kit.Button({ label: approvalLabel(data), disabled: data.busy || !!data.queued || (data.recovery && !data.recovery.canConfirm) || (!data.replacement && !data.transaction && !data.repair && !data.recovery), onClick: confirm }),
       ...(data.transaction?.exit ? [kit.Button({ label: 'Replacement player', secondary: true, disabled: data.busy, onClick: exitReplacement })] : []),
+      ...(data.transaction?.exit && data.transaction.plan.kind === 'departure' ? [kit.Button({ label: data.transaction.plan.announce === false ? 'Announce it after all' : 'Don’t announce (season’s over)', secondary: true, disabled: data.busy, onClick: toggleAnnouncement })] : []),
       kit.Button({ label: 'Close without saving', secondary: true, onClick: e => e.ui.exit() })), navigation(kit))));
   return flow<LeagueOpsPanelData>('review', { screens: { issues: issueScreen, operations, issue, operation, preview, checks },
     first: 'issues', initialData: { snapshot: { issues: [], operations: [] }, page: 0, busy: false, notice: `Choose Roster problems or Saved actions. ${NOTHING_YET}` }, ttlMs: 10 * 60_000,

@@ -43,6 +43,9 @@ export function buildLeagueIntentPlan(selections: string, snapshot: LeagueSnapsh
       return buildSelfDropPlan(snapshot, first, second ?? undefined, division);
     case 'departure':
       return buildDeparturePlan(snapshot, first, second ?? undefined, division);
+    case 'departure-quiet':
+      // Season is over: same departure, no public post. Part of the plan, so the fingerprint covers it.
+      return { ...buildDeparturePlan(snapshot, first, second ?? undefined, division), announce: false };
     case 'pickup':
       return buildPickupPlan(snapshot, first, second!);
     case 'rename':
