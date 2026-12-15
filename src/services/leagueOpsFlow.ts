@@ -2,6 +2,7 @@ import { redactOperationalText } from './redactOperationalText.js';
 import { EventKind, action, container, flow, input, modal, policy, row, screen, text, view,
   type ActionEvent, type DeepReadonly, type ScreenKit } from 'fluxcord';
 import { LeagueJobBlockedError } from './leagueJobWorker.js';
+import { logMemberReadDeferral, memberReadDeferralMessage } from './leagueMemberReadMessages.js';
 import { LeagueMutationValidationError } from '../domain/leagueOperations.js';
 import { leagueOpsText, type LeagueOpsIssue, type LeagueOpsOperation, type LeagueOpsReviewService,
   leagueOpsRepairAction, type LeagueOpsExitKind, type LeagueOpsSnapshot, type ReviewAccountReplacementPreview, type ReviewTransactionPreview, type ReviewRepairPreview, type ReviewRecoveryPreview } from './leagueOpsReview.js';
@@ -79,10 +80,16 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
     event.launch(async job => {
       try { const changes = await work(); job.mutate(data => { Object.assign(data, changes); }); }
       catch (error) {
-        const message = error instanceof LeagueMutationValidationError ? leagueValidationMessage(error.message)
+        // Before a job exists every step here is read-only, so a member-read deferral changed nothing.
+        const deferral = event.session.data.queued ? undefined
+          : memberReadDeferralMessage(error, { unchanged: 'Nothing has changed.', retry: 'Press the same button again' });
+        if (deferral) logMemberReadDeferral(service.guildId, 'league-ops-panel', error);
+        else if (!(error instanceof LeagueMutationValidationError || error instanceof LeagueAuditRepairNoWriteError || error instanceof LeagueJobBlockedError))
+          console.error('League tools panel step failed', { guildId: service.guildId, error: error instanceof Error ? `${error.name}: ${redactOperationalText(error.message)}` : 'unknown' });
+        const message = deferral ?? (error instanceof LeagueMutationValidationError ? leagueValidationMessage(error.message)
           : error instanceof LeagueAuditRepairNoWriteError ? leagueRepairNoWriteMessage(error.message)
           : error instanceof LeagueJobBlockedError ? savedLeagueErrorMessage(error.message)
-          : 'Rat couldn’t finish this step. Press Review problems on the League Status card to start again. If you already confirmed a fix, check Saved actions instead of sending it again.';
+          : 'Rat couldn’t finish this step. Press Review problems on the League Status card to start again. If you already confirmed a fix, check Saved actions instead of sending it again.');
         job.mutate(data => { data.notice = leagueOpsText(message); });
       } finally { job.mutate(data => { data.busy = false; }); }
     });
@@ -144,7 +151,7 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
   const replacement = action<LeagueOpsPanelData>()(async event => {
     if (event.session.data.busy || event.session.data.replacement || event.session.data.transaction) return;
     const issue = event.session.data.selectedIssue;
-    if (!issue?.oldDiscordId) return;
+    if (!issue?.oldDiscordId || issue.noAccountChange) return;
     if (event.kind !== EventKind.ModalSubmit) {
       await event.ui.showModal(modal({ title: 'Player changed Discord account' },
         input({ id: 'old', label: 'Old rostered Discord ID', value: issue.oldDiscordId, required: true, minLength: 16, maxLength: 20 }),
@@ -186,7 +193,7 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
       return;
     }
     const replacementId = String(event.inputs?.replacement ?? '').trim();
-    run(event, async () => ({ ...clearedPreview, transaction: await service.previewExit(event.actorId, issue, kind, replacementId || undefined),
+    run(event, async () => ({ ...clearedPreview, transaction: await service.previewExit(event.actorId, issue, kind, replacementId || undefined, true),
       notice: `${replacementId ? 'Replacement added' : 'No replacement'}. Review every change below. Nothing has changed yet.` }));
   });
   // Season-end departures: switch the same review between announced and not announced. Never saves.
@@ -196,7 +203,7 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
     const [kind, , replacementId] = JSON.parse(transaction.selections) as [LeagueOpsExitKind, string, string | null];
     if (kind === 'self-drop') return;
     const quiet = kind === 'departure';
-    run(event, async () => ({ ...clearedPreview, transaction: await service.previewExit(event.actorId, issue, quiet ? 'departure-quiet' : 'departure', replacementId ?? undefined),
+    run(event, async () => ({ ...clearedPreview, transaction: await service.previewExit(event.actorId, issue, quiet ? 'departure-quiet' : 'departure', replacementId ?? undefined, true),
       notice: quiet ? 'No announcement: this departure will be recorded without a public post. Nothing has changed yet.'
         : 'This departure will be announced publicly. Nothing has changed yet.' }));
   });
@@ -318,12 +325,13 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
     const finding = data.selectedIssue?.finding;
     const fix = data.selectedIssue?.requiresManualReview ? undefined : leagueOpsRepairAction(finding ?? '');
     const departed = !!data.selectedIssue?.oldDiscordId;
+    const accountChange = departed && !data.selectedIssue?.noAccountChange;
     return view({}, container({ color: 0x2f6844 },
       text({ title: leagueOpsText(finding ? leagueFindingTitle(finding) : 'League tools · Roster problem', 200) },
         leagueOpsText(finding ? leagueFindingBody(finding) : 'Choose a current roster problem.')),
-      text(departed ? 'What happened?\n- Same player, new Discord account: press Player changed Discord account.\n- They left the league: press Player left the league.\n- They dropped themselves: press Player self-dropped.\nEach one shows you the changes before anything happens.'
+      text(departed ? 'What happened?\n' + (accountChange ? '- Same player, new Discord account: press Player changed Discord account.\n' : '') + '- They left the league: press Player left the league.\n- They dropped themselves: press Player self-dropped.\nEach one shows you the changes before anything happens.'
         : leagueFixExplanation(fix)),
-      ...(departed ? [row({}, kit.Button({ label: 'Player changed Discord account', disabled: !!data.queued, onClick: replacement }),
+      ...(departed ? [row({}, ...(accountChange ? [kit.Button({ label: 'Player changed Discord account', disabled: !!data.queued, onClick: replacement })] : []),
         kit.Button({ label: 'Player left the league', disabled: !!data.queued, onClick: departure }),
         kit.Button({ label: 'Player self-dropped', disabled: !!data.queued, onClick: selfDrop }))] : []),
       ...(!departed && fix ? [row({}, kit.Button({ label: leagueFixLabel(fix), disabled: !!data.queued, onClick: repairPreview }))] : []),

@@ -48,8 +48,10 @@ export function registerLeagueOpsUi(input: { scope: object; db: Database.Databas
   const service = new LeagueOpsReviewService({ ...input, guildId: input.guild.id, authorize,
     readTransactionHistory: input.sheets.readTransactionHistory?.bind(input.sheets),
     roleLabel: id => `${input.guild.roles.cache.get(id)?.name ?? 'Unknown team role'} (${id})`,
-    previewTransaction: async (selections, absentPlayerId) => {
-      const loaded = await input.sheets.load(await input.discord.getMembers(), input.freeAgentRoleId);
+    previewTransaction: async (selections, absentPlayerId, options) => {
+      // A redraw of a review already shown reuses the recent member observation (AGENTS.md);
+      // it never authorizes a write: the worker rechecks fresh state before changing anything.
+      const loaded = await input.sheets.load(await input.discord.getMembers({ observation: options?.redraw === true }), input.freeAgentRoleId);
       if (absentPlayerId && loaded.snapshot.discordMembers.some(member => member.discordId === absentPlayerId))
         throw new LeagueMutationValidationError('This player has rejoined. Review their current roster state before choosing an exit.');
       const plan = await buildVerifiedTransactionIntent({ db: input.db, guildId: input.guild.id, sheets: input.sheets, selections, loaded });

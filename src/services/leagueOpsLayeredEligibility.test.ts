@@ -18,6 +18,7 @@ import { createLeagueOpsFlow, LEAGUE_OPS_NOT_SAVED } from './leagueOpsFlow.js';
 import { leagueFindingKind } from './leagueAuditPresentation.js';
 import { executeLeagueAuditRepair } from './leagueAuditResolution.js';
 import { type LeagueJobType, getLeagueJob } from '../db/repositories/leagueJobs.js';
+import { LeagueMemberGatewayThrottleError } from './leagueMemberReads.js';
 
 async function leagueOpsReviewFixture() {
   const db = openDatabase(':memory:');
@@ -358,3 +359,48 @@ for (const scenario of ['stale', 'revoked', 'returned', 'invalid-replacement', '
     } finally { f.close(); }
   });
 }
+
+// A Svartalfheim free agent whose only team is in Niflheim (the free-agent division) can leave quietly from the panel.
+test('Niflheim free agent who left gets a quiet departure that ends both memberships', async () => {
+  const f = await leagueOpsReviewFixture(); let ui: Awaited<ReturnType<typeof panel>> | undefined;
+  try {
+    configure(f, true, true); f.members.delete(newId);
+    f.gateway.append = async (_workbook, _range, values) => { f.gateway.appends++; f.gateway.rows('admin', 'Transaction History').push(...values); };
+    await f.recheck();
+    const issues = (await f.service.snapshot('admin')).issues;
+    const issue = issues.find(issue => leagueFindingKind(issue.finding) === 'departed')!;
+    assert.equal(issue.oldDiscordId, 'one');
+    // An account swap needs a primary team, so it is not offered (Codex P2 on #223).
+    await assert.rejects(() => f.service.previewReplacement('admin', issue.key, 'one', newId), /problem changed/);
+    ui = await panel(f, issue.key);
+    assert.equal(controls(ui.edits.at(-1)).some(control => control.label === replacementLabel), false);
+    assert.doesNotMatch(JSON.stringify(ui.edits.at(-1)), /new Discord account/);
+    await ui.click('Player left the league');
+    await until(() => JSON.stringify(ui!.edits.at(-1)).includes('Review every change'));
+    assert.match(JSON.stringify(ui.edits.at(-1)), /Niflheim/);
+    // Discord throttles the member list on the redraw: the panel says to wait, not that something broke.
+    const input = (f.service as unknown as { input: { previewTransaction: (...args: unknown[]) => Promise<unknown> } }).input;
+    const preview = input.previewTransaction; let redraws = 0;
+    input.previewTransaction = async (...args) => {
+      if ((args[2] as { redraw?: boolean } | undefined)?.redraw && redraws++ === 0) throw new LeagueMemberGatewayThrottleError(12_000);
+      return preview(...args);
+    };
+    await ui.click('Don’t announce (season’s over)');
+    await until(() => JSON.stringify(ui!.edits.at(-1)).includes('Discord asked Rat to wait'));
+    assert.doesNotMatch(JSON.stringify(ui.edits.at(-1)), /couldn’t finish this step/);
+    await ui.click('Don’t announce (season’s over)');
+    await until(() => JSON.stringify(ui!.edits.at(-1)).includes('No public announcement will be posted'));
+    assert.equal(f.gateway.writes.length, 0);
+    await ui.click('Approve player change');
+    await ui.dispatch(ui.modals.at(-1)!.custom_id, EventKind.ModalSubmit, { confirm: 'CONFIRM' });
+    await until(() => JSON.stringify(ui!.edits.at(-1)).includes('Action accepted'));
+    const [job] = f.db.prepare("SELECT reference FROM league_jobs WHERE type='transaction'").all() as { reference: string }[];
+    f.worker.start();
+    await until(() => ['COMPLETED', 'BLOCKED_REVIEW', 'RECONCILIATION_REQUIRED', 'FAILED'].includes(getLeagueJob(f.db, job!.reference)!.status));
+    assert.equal(getLeagueJob(f.db, job!.reference)?.status, 'COMPLETED');
+    const after = await f.sheets.load([...f.members.values()], 'fa');
+    assert.equal(after.snapshot.rosters.some(row => row.discordId === 'one'), false);
+    assert.equal(after.snapshot.names.find(row => row.discordId === 'one' && row.nameStatus === 'Current Discord Name')!.leagueStatus, 'Inactive');
+    assert.equal(f.announcements(), 0);
+  } finally { ui?.runtime.stopSweeper(); f.close(); }
+});

@@ -31,7 +31,8 @@ export function leagueOpsRepairAction(finding: string): LeagueAuditResolutionAct
   return control?.id.split(':').at(-1) as LeagueAuditResolutionAction | undefined;
 }
 export type ReviewAccountReplacementPreview = AccountReplacementPreview & { roleLabels?: Record<string, string> };
-export type LeagueOpsIssue = { key: string; finding: string; oldDiscordId?: string; requiresManualReview?: boolean };
+// noAccountChange: a free agent whose only team is in Niflheim can leave or self-drop, but an account swap needs a primary team.
+export type LeagueOpsIssue = { key: string; finding: string; oldDiscordId?: string; noAccountChange?: boolean; requiresManualReview?: boolean };
 export type LeagueOpsOperation = { reference: string; type: string; status: string; action: string; targets: string[];
   actor: string; createdAt: string; attempts: number; error: string; next: string; canRepreview: boolean; canRecover: boolean; historyDetails?: string[]; linkedReferences?: string[] };
 export type LeagueOpsSnapshot = { issues: LeagueOpsIssue[]; operations: LeagueOpsOperation[]; checkDetails?: string[]; draftNeedsAttention?: boolean };
@@ -45,9 +46,10 @@ export class LeagueOpsReviewService {
     replacement: LeagueAccountReplacementService; authorize(actor: string): Promise<string>;
     readTransactionHistory?(): Promise<(string | number | boolean | null)[][]>;
     roleLabel?(id: string): string;
-    previewTransaction(selections: string, absentPlayerId?: string): Promise<LeagueMutationPlan>;
+    previewTransaction(selections: string, absentPlayerId?: string, options?: { redraw?: boolean }): Promise<LeagueMutationPlan>;
     previewRepair(finding: string, action: LeagueAuditResolutionAction): Promise<{ fingerprint: string; description: string }> }) {}
 
+  get guildId() { return this.input.guildId; }
   async authorize(actor: string) { return this.input.authorize(actor); }
   private memberLabel(id: string) {
     const state = getVerifiedLeagueMember(this.input.db, this.input.guildId, id);
@@ -180,13 +182,13 @@ export class LeagueOpsReviewService {
       const state = id ? getVerifiedLeagueMember(db, guildId, id) : undefined;
       const membership = id && state ? currentLeagueMembership(state, id) : undefined;
       return { key: `${entry.resourceKey}:${index}`, finding,
-        ...(id && state && !state.member && membership?.primary && leagueFindingKind(finding) === 'departed' ? { oldDiscordId: id } : {}),
+        ...(id && state && !state.member && (membership?.primary || membership?.layered) && leagueFindingKind(finding) === 'departed' ? { oldDiscordId: id, ...(membership.primary ? {} : { noAccountChange: true }) } : {}),
         ...(id && (!state || (!state.member && !membership)) ? { requiresManualReview: true } : {}) };
     })), operations };
   }
   async previewReplacement(actor: string, issueKey: string, oldId: string, newId: string): Promise<ReviewAccountReplacementPreview> {
     const current = await this.snapshot(actor);
-    if (!current.issues.some(issue => issue.key === issueKey && issue.oldDiscordId === oldId))
+    if (!current.issues.some(issue => issue.key === issueKey && issue.oldDiscordId === oldId && !issue.noAccountChange))
       throw new LeagueMutationValidationError('This player’s account or roster problem changed. Refresh Roster problems before choosing an account change.');
     const preview = await this.input.replacement.preview(actor, oldId, newId);
     await this.authorize(actor);
@@ -210,7 +212,7 @@ export class LeagueOpsReviewService {
     await this.authorize(actor);
     return { originalReference: reference, selections, fingerprint: leagueTransactionPlanFingerprint(plan), approval: randomUUID(), plan };
   }
-  async previewExit(actor: string, issue: LeagueOpsIssue, kind: LeagueOpsExitKind, replacementId?: string): Promise<ReviewTransactionPreview> {
+  async previewExit(actor: string, issue: LeagueOpsIssue, kind: LeagueOpsExitKind, replacementId?: string, redraw = false): Promise<ReviewTransactionPreview> {
     const current = await this.snapshot(actor);
     if (!issue.oldDiscordId || issue.requiresManualReview || !current.issues.some(item => item.key === issue.key
       && item.finding === issue.finding && item.oldDiscordId === issue.oldDiscordId && !item.requiresManualReview))
@@ -218,7 +220,7 @@ export class LeagueOpsReviewService {
     if (!['departure', 'departure-quiet', 'self-drop'].includes(kind) || (replacementId && !/^\d{16,20}$/.test(replacementId)))
       throw new LeagueMutationValidationError('Choose a valid exit and exact replacement Discord ID.');
     const selections = JSON.stringify([kind, issue.oldDiscordId, replacementId ?? null]);
-    const plan = await this.input.previewTransaction(selections, issue.oldDiscordId);
+    const plan = await this.input.previewTransaction(selections, issue.oldDiscordId, { redraw });
     await this.authorize(actor);
     return { exit: { issueKey: issue.key, finding: issue.finding, playerId: issue.oldDiscordId }, selections,
       plan, fingerprint: leagueTransactionPlanFingerprint(plan), approval: randomUUID() };
