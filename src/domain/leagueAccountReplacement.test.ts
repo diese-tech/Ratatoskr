@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { cleanLeagueSnapshot } from '../services/leagueOpsFixtures.test-support.js';
 import { buildLeagueAccountReplacementPlan } from './leagueAccountReplacement.js';
+import { auditLeagueRoster } from './leagueOperations.js';
 
 export function accountReplacementFixture() {
   const snapshot = cleanLeagueSnapshot();
@@ -97,4 +98,18 @@ test('another player who already left does not block an account replacement, but
   conflicting.snapshot.discordMembers = conflicting.snapshot.discordMembers.filter((member) => member.discordId !== 'two');
   conflicting.snapshot.publicRosters.Vanaheim!.teams.B = [];
   assert.throws(() => buildLeagueAccountReplacementPlan(conflicting), /cannot reconcile/);
+});
+
+test('another player\'s existing name or record problem does not block an account replacement, whatever its wording', () => {
+  const cases: Array<[RegExp, (input: ReturnType<typeof accountReplacementFixture>) => void]> = [
+    [/^Managed player names for two /, (i) => { i.snapshot.discordMembers.find((m) => m.discordId === 'two')!.displayName = 'Renamed'; }],
+    [/^Current name record for two /, (i) => { i.snapshot.names.find((r) => r.discordId === 'two')!.franchise = 'Elsewhere'; }],
+    [/^Current player two /, (i) => { const name = i.snapshot.names.find((r) => r.discordId === 'two')!.currentLeagueName; i.snapshot.rosters = i.snapshot.rosters.filter((r) => r.discordId !== 'two'); i.snapshot.discordMembers = i.snapshot.discordMembers.filter((m) => m.discordId !== 'two'); for (const team of Object.values(i.snapshot.publicRosters.Vanaheim!.teams)) team.splice(0, team.length, ...team.filter((n) => n !== name)); }],
+  ];
+  for (const [finding, change] of cases) {
+    const input = accountReplacementFixture();
+    change(input);
+    assert.ok(auditLeagueRoster(input.snapshot).some((problem) => finding.test(problem)), `${finding} is present before the swap`);
+    assert.equal(buildLeagueAccountReplacementPlan(input).rosterAfter.discordId, 'new', String(finding));
+  }
 });
