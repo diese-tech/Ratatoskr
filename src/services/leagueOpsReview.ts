@@ -45,9 +45,10 @@ export class LeagueOpsReviewService {
     replacement: LeagueAccountReplacementService; authorize(actor: string): Promise<string>;
     readTransactionHistory?(): Promise<(string | number | boolean | null)[][]>;
     roleLabel?(id: string): string;
-    previewTransaction(selections: string, absentPlayerId?: string): Promise<LeagueMutationPlan>;
+    previewTransaction(selections: string, absentPlayerId?: string, options?: { redraw?: boolean }): Promise<LeagueMutationPlan>;
     previewRepair(finding: string, action: LeagueAuditResolutionAction): Promise<{ fingerprint: string; description: string }> }) {}
 
+  get guildId() { return this.input.guildId; }
   async authorize(actor: string) { return this.input.authorize(actor); }
   private memberLabel(id: string) {
     const state = getVerifiedLeagueMember(this.input.db, this.input.guildId, id);
@@ -180,7 +181,7 @@ export class LeagueOpsReviewService {
       const state = id ? getVerifiedLeagueMember(db, guildId, id) : undefined;
       const membership = id && state ? currentLeagueMembership(state, id) : undefined;
       return { key: `${entry.resourceKey}:${index}`, finding,
-        ...(id && state && !state.member && membership?.primary && leagueFindingKind(finding) === 'departed' ? { oldDiscordId: id } : {}),
+        ...(id && state && !state.member && (membership?.primary || membership?.layered) && leagueFindingKind(finding) === 'departed' ? { oldDiscordId: id } : {}),
         ...(id && (!state || (!state.member && !membership)) ? { requiresManualReview: true } : {}) };
     })), operations };
   }
@@ -210,7 +211,7 @@ export class LeagueOpsReviewService {
     await this.authorize(actor);
     return { originalReference: reference, selections, fingerprint: leagueTransactionPlanFingerprint(plan), approval: randomUUID(), plan };
   }
-  async previewExit(actor: string, issue: LeagueOpsIssue, kind: LeagueOpsExitKind, replacementId?: string): Promise<ReviewTransactionPreview> {
+  async previewExit(actor: string, issue: LeagueOpsIssue, kind: LeagueOpsExitKind, replacementId?: string, redraw = false): Promise<ReviewTransactionPreview> {
     const current = await this.snapshot(actor);
     if (!issue.oldDiscordId || issue.requiresManualReview || !current.issues.some(item => item.key === issue.key
       && item.finding === issue.finding && item.oldDiscordId === issue.oldDiscordId && !item.requiresManualReview))
@@ -218,7 +219,7 @@ export class LeagueOpsReviewService {
     if (!['departure', 'departure-quiet', 'self-drop'].includes(kind) || (replacementId && !/^\d{16,20}$/.test(replacementId)))
       throw new LeagueMutationValidationError('Choose a valid exit and exact replacement Discord ID.');
     const selections = JSON.stringify([kind, issue.oldDiscordId, replacementId ?? null]);
-    const plan = await this.input.previewTransaction(selections, issue.oldDiscordId);
+    const plan = await this.input.previewTransaction(selections, issue.oldDiscordId, { redraw });
     await this.authorize(actor);
     return { exit: { issueKey: issue.key, finding: issue.finding, playerId: issue.oldDiscordId }, selections,
       plan, fingerprint: leagueTransactionPlanFingerprint(plan), approval: randomUUID() };

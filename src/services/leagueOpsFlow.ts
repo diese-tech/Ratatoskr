@@ -2,6 +2,7 @@ import { redactOperationalText } from './redactOperationalText.js';
 import { EventKind, action, container, flow, input, modal, policy, row, screen, text, view,
   type ActionEvent, type DeepReadonly, type ScreenKit } from 'fluxcord';
 import { LeagueJobBlockedError } from './leagueJobWorker.js';
+import { logMemberReadDeferral, memberReadDeferralMessage } from './leagueMemberReadMessages.js';
 import { LeagueMutationValidationError } from '../domain/leagueOperations.js';
 import { leagueOpsText, type LeagueOpsIssue, type LeagueOpsOperation, type LeagueOpsReviewService,
   leagueOpsRepairAction, type LeagueOpsExitKind, type LeagueOpsSnapshot, type ReviewAccountReplacementPreview, type ReviewTransactionPreview, type ReviewRepairPreview, type ReviewRecoveryPreview } from './leagueOpsReview.js';
@@ -79,10 +80,16 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
     event.launch(async job => {
       try { const changes = await work(); job.mutate(data => { Object.assign(data, changes); }); }
       catch (error) {
-        const message = error instanceof LeagueMutationValidationError ? leagueValidationMessage(error.message)
+        // Before a job exists every step here is read-only, so a member-read deferral changed nothing.
+        const deferral = event.session.data.queued ? undefined
+          : memberReadDeferralMessage(error, { unchanged: 'Nothing has changed.', retry: 'Press the same button again' });
+        if (deferral) logMemberReadDeferral(service.guildId, 'league-ops-panel', error);
+        else if (!(error instanceof LeagueMutationValidationError || error instanceof LeagueAuditRepairNoWriteError || error instanceof LeagueJobBlockedError))
+          console.error('League tools panel step failed', { guildId: service.guildId, error: error instanceof Error ? `${error.name}: ${redactOperationalText(error.message)}` : 'unknown' });
+        const message = deferral ?? (error instanceof LeagueMutationValidationError ? leagueValidationMessage(error.message)
           : error instanceof LeagueAuditRepairNoWriteError ? leagueRepairNoWriteMessage(error.message)
           : error instanceof LeagueJobBlockedError ? savedLeagueErrorMessage(error.message)
-          : 'Rat couldn’t finish this step. Press Review problems on the League Status card to start again. If you already confirmed a fix, check Saved actions instead of sending it again.';
+          : 'Rat couldn’t finish this step. Press Review problems on the League Status card to start again. If you already confirmed a fix, check Saved actions instead of sending it again.');
         job.mutate(data => { data.notice = leagueOpsText(message); });
       } finally { job.mutate(data => { data.busy = false; }); }
     });
@@ -186,7 +193,7 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
       return;
     }
     const replacementId = String(event.inputs?.replacement ?? '').trim();
-    run(event, async () => ({ ...clearedPreview, transaction: await service.previewExit(event.actorId, issue, kind, replacementId || undefined),
+    run(event, async () => ({ ...clearedPreview, transaction: await service.previewExit(event.actorId, issue, kind, replacementId || undefined, true),
       notice: `${replacementId ? 'Replacement added' : 'No replacement'}. Review every change below. Nothing has changed yet.` }));
   });
   // Season-end departures: switch the same review between announced and not announced. Never saves.
@@ -196,7 +203,7 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
     const [kind, , replacementId] = JSON.parse(transaction.selections) as [LeagueOpsExitKind, string, string | null];
     if (kind === 'self-drop') return;
     const quiet = kind === 'departure';
-    run(event, async () => ({ ...clearedPreview, transaction: await service.previewExit(event.actorId, issue, quiet ? 'departure-quiet' : 'departure', replacementId ?? undefined),
+    run(event, async () => ({ ...clearedPreview, transaction: await service.previewExit(event.actorId, issue, quiet ? 'departure-quiet' : 'departure', replacementId ?? undefined, true),
       notice: quiet ? 'No announcement: this departure will be recorded without a public post. Nothing has changed yet.'
         : 'This departure will be announced publicly. Nothing has changed yet.' }));
   });
