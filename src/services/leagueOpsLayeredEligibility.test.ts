@@ -14,7 +14,7 @@ import { LeagueOpsReviewService } from './leagueOpsReview.js';
 import { buildLeagueIntentPlan } from './leagueTransactionIntent.js';
 import { humanizeLeagueAuditIssues } from './leagueAuditPresentation.js';
 import { previewLeagueAuditResolution } from './leagueAuditResolution.js';
-import { createLeagueOpsFlow } from './leagueOpsFlow.js';
+import { createLeagueOpsFlow, LEAGUE_OPS_NOT_SAVED } from './leagueOpsFlow.js';
 import { leagueFindingKind } from './leagueAuditPresentation.js';
 import { executeLeagueAuditRepair } from './leagueAuditResolution.js';
 import { type LeagueJobType, getLeagueJob } from '../db/repositories/leagueJobs.js';
@@ -233,11 +233,19 @@ for (const kind of ['departure', 'self-drop'] as const) for (const layered of [f
       await f.recheck();
       const issue = (await f.service.snapshot('admin')).issues.find(issue => issue.oldDiscordId === 'one')!;
       ui = await panel(f, issue.key);
+      const popups = ui.modals.length;
       await ui.click(kind === 'departure' ? 'Player left the league' : 'Player self-dropped');
-      assert.equal(f.gateway.writes.length, 0);
-      await ui.dispatch(ui.modals.at(-1)!.custom_id, EventKind.ModalSubmit, { replacement: withReplacement ? replacementId : '' });
+      // #219: the exit goes straight to the review; the only popup on this path is the approval.
+      assert.equal(ui.modals.length, popups);
       await until(() => JSON.stringify(ui!.edits.at(-1)).includes('Review every change'));
+      assert.match(JSON.stringify(ui.edits.at(-1)), /Not saved yet/);
       assert.equal(f.gateway.writes.length, 0);
+      if (withReplacement) {
+        await ui.click('Replacement player');
+        await ui.dispatch(ui.modals.at(-1)!.custom_id, EventKind.ModalSubmit, { replacement: replacementId });
+        await until(() => JSON.stringify(ui!.edits.at(-1)).includes('Replacement added'));
+        assert.equal(f.gateway.writes.length, 0);
+      }
       const copy = JSON.stringify(ui.edits.at(-1));
       assert.match(copy, kind === 'departure' ? /inactive/ : /this season and next season/);
       if (layered) assert.match(copy, /Niflheim/);
@@ -263,6 +271,34 @@ for (const kind of ['departure', 'self-drop'] as const) for (const layered of [f
       if (withReplacement) assert.ok(after.snapshot.rosters.some(row => row.discordId === replacementId));
       await ui.click('Close panel');
       assert.equal(getLeagueJob(f.db, jobs[0]!.reference)?.status, 'COMPLETED');
+    } finally { ui?.runtime.stopSweeper(); f.close(); }
+  });
+}
+
+// #219: every way out of an unapproved departure review says nothing was saved, and none of them saves anything.
+for (const exit of ['popup dismissed', 'wrong text', 'Roster problems', 'Saved actions', 'Check details'] as const) {
+  test(`unapproved departure is never silently dropped: ${exit}`, async () => {
+    const f = await leagueOpsReviewFixture(); let ui: Awaited<ReturnType<typeof panel>> | undefined;
+    try {
+      configure(f, false, false); f.members.delete(newId); await f.recheck();
+      const issue = (await f.service.snapshot('admin')).issues.find(item => item.oldDiscordId === 'one')!;
+      ui = await panel(f, issue.key);
+      await ui.click('Player left the league');
+      await until(() => JSON.stringify(ui!.edits.at(-1)).includes('Review every change'));
+      await ui.click('Approve player change');
+      const approval = ui.modals.at(-1)!.custom_id;
+      if (exit === 'popup dismissed') assert.match(JSON.stringify(ui.edits.at(-1)), /Not saved yet/);
+      else if (exit === 'wrong text') {
+        await ui.dispatch(approval, EventKind.ModalSubmit, { confirm: 'confirmed' });
+        assert.match(JSON.stringify(ui.edits.at(-1)), /Your change was not saved\. Nothing was changed/);
+      } else {
+        await ui.click(exit);
+        assert.ok(JSON.stringify(ui.edits.at(-1)).includes(LEAGUE_OPS_NOT_SAVED));
+        // The dropped review's popup can no longer approve it.
+        await ui.dispatch(approval, EventKind.ModalSubmit, { confirm: 'CONFIRM' });
+      }
+      assert.equal((f.db.prepare("SELECT count(*) n FROM league_jobs WHERE type='transaction'").get() as { n: number }).n, 0);
+      assert.equal(f.gateway.writes.length, 0); assert.equal(f.gateway.appends, 0);
     } finally { ui?.runtime.stopSweeper(); f.close(); }
   });
 }
