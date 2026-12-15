@@ -133,6 +133,9 @@ export function enqueueLeagueJob(
 }
 /** Read-only proof: a fully completed, explicitly linked retry resolves only a
  * blocked attempt that has no evidence of an external mutation of its own.
+ * A player exit (drop, self-drop, departure) is also resolved by a later
+ * unlinked completed exit with identical selections: repeating the same exit
+ * changes nothing more. Trades, pickups and renames still need the link.
  * Stored outcomes stay untouched, including for records from older releases.
  */
 export function completedLeagueTransactionSuccessor(db: Database.Database, job: LeagueJob): string | undefined {
@@ -169,11 +172,12 @@ export function completedLeagueTransactionSuccessor(db: Database.Database, job: 
     SELECT later.reference FROM chain original
     JOIN league_jobs later ON later.guild_id=original.guild_id AND later.type='transaction'
       AND later.sequence>original.sequence AND later.status='COMPLETED'
-      AND json_extract(later.payload_json,'$.originalBlockedReference')=original.reference
+      AND (json_extract(later.payload_json,'$.originalBlockedReference')=original.reference
+        OR (?=1 AND json_extract(later.payload_json,'$.originalBlockedReference') IS NULL))
       AND json_extract(later.payload_json,'$.selections')=?
     JOIN league_transactions canonical ON canonical.reference=later.reference
       AND canonical.guild_id=original.guild_id AND canonical.status='completed' AND canonical.kind=?
-    ORDER BY later.sequence LIMIT 1`).get(job.guildId, selections, job.reference, selections, kind === 'trade-one-way' ? 'trade' : kind === 'departure-quiet' ? 'departure' : kind) as { reference: string } | undefined;
+    ORDER BY later.sequence LIMIT 1`).get(job.guildId, selections, job.reference, optionalReplacement ? 1 : 0, selections, kind === 'trade-one-way' ? 'trade' : kind === 'departure-quiet' ? 'departure' : kind) as { reference: string } | undefined;
   return row?.reference;
 }
 export function transitionLeagueJob(

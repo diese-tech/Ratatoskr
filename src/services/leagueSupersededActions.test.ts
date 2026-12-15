@@ -139,6 +139,42 @@ test('resolution survives reopening the database and works through a read-only c
   }
 });
 
+const unlink = (f: ReturnType<typeof fixture>) => f.db.prepare("UPDATE league_jobs SET payload_json=json_remove(payload_json,'$.originalBlockedReference') WHERE reference=?").run(f.retry.reference);
+
+test('a later identical completed exit clears a clean blocked exit even when started fresh', async () => {
+  // Incident shape: a quiet departure blocked by other leavers, then recorded from a fresh panel.
+  for (const selection of [['departure-quiet', 'player', null], ['departure', 'player', null], ['drop', 'player', 'second'], ['self-drop', 'player']]) {
+    const f = fixture('first-admin', ':memory:', selection);
+    try {
+      f.canonical(f.retry.reference, 'completed', 'g', selection[0] === 'departure-quiet' ? 'departure' : String(selection[0]));
+      transitionLeagueJob(f.db, f.retry.reference, 'COMPLETED'); unlink(f);
+      assert.deepEqual(listUnfinishedLeagueMutationJobs(f.db, 'g'), [], JSON.stringify(selection));
+      assert.deepEqual(listActionableLeagueJobs(f.db, 'g'), [], JSON.stringify(selection));
+      const detail = await f.service.operationDetail('admin', f.original.reference);
+      assert.equal(detail.status, 'SUPERSEDED'); assert.ok(detail.next.includes(f.retry.reference));
+      assert.equal(detail.canRepreview, false);
+      assert.equal(getLeagueJob(f.db, f.original.reference)?.status, 'BLOCKED_REVIEW');
+    } finally { f.db.close(); }
+  }
+});
+
+test('unlinked success never clears a blocked trade, pickup or rename, or an exit retried from another attempt', () => {
+  const cases: Array<[unknown[], (f: ReturnType<typeof fixture>) => void]> = [
+    ...[['trade', 'player', 'second'], ['pickup', 'player', 'team'], ['rename', 'player', 'New name']].map(selection =>
+      [selection, (f: ReturnType<typeof fixture>) => unlink(f)] as [unknown[], (f: ReturnType<typeof fixture>) => void]),
+    [['departure-quiet', 'player', null], f => f.db.prepare("UPDATE league_jobs SET payload_json=json_set(payload_json,'$.originalBlockedReference','YSL-JOB-OTHER') WHERE reference=?").run(f.retry.reference)],
+    [['departure-quiet', 'player', null], f => { unlink(f); f.db.prepare("UPDATE league_jobs SET payload_json=json_set(payload_json,'$.selections','[\"departure-quiet\",\"player\",\"someone\"]') WHERE reference=?").run(f.retry.reference); }],
+  ];
+  for (const [selection, change] of cases) {
+    const f = fixture('second-admin', ':memory:', selection);
+    try {
+      f.canonical(f.retry.reference, 'completed', 'g', selection[0] === 'departure-quiet' ? 'departure' : String(selection[0]));
+      transitionLeagueJob(f.db, f.retry.reference, 'COMPLETED'); change(f);
+      assert.ok(listUnfinishedLeagueMutationJobs(f.db, 'g').some(j => j.reference === f.original.reference), JSON.stringify(selection));
+    } finally { f.db.close(); }
+  }
+});
+
 test('successor and no-write proof reject unsafe, unrelated and incomplete records', () => {
   const cases: Array<[string, (f: ReturnType<typeof fixture>) => void]> = [
     ['queued successor', f => { f.canonical(); }],
@@ -148,7 +184,6 @@ test('successor and no-write proof reject unsafe, unrelated and incomplete recor
       [status, (f: ReturnType<typeof fixture>) => { f.canonical(f.retry.reference, status); transitionLeagueJob(f.db, f.retry.reference, 'COMPLETED'); }] as [string, (f: ReturnType<typeof fixture>) => void]),
     ['canonical wrong guild', f => { f.canonical(f.retry.reference, 'completed', 'other'); transitionLeagueJob(f.db, f.retry.reference, 'COMPLETED'); }],
     ['canonical wrong action', f => { f.canonical(f.retry.reference, 'completed', 'g', 'pickup'); transitionLeagueJob(f.db, f.retry.reference, 'COMPLETED'); }],
-    ['unlinked success', f => { f.canonical(); transitionLeagueJob(f.db, f.retry.reference, 'COMPLETED'); f.db.prepare("UPDATE league_jobs SET payload_json=json_remove(payload_json,'$.originalBlockedReference') WHERE reference=?").run(f.retry.reference); }],
     ['different selections', f => { f.canonical(); transitionLeagueJob(f.db, f.retry.reference, 'COMPLETED'); f.db.prepare("UPDATE league_jobs SET payload_json=json_set(payload_json,'$.selections','[\"pickup\",\"other\"]') WHERE reference=?").run(f.retry.reference); }],
     ['successor wrong guild', f => { f.canonical(); transitionLeagueJob(f.db, f.retry.reference, 'COMPLETED'); f.db.prepare("UPDATE league_jobs SET guild_id='other' WHERE reference=?").run(f.retry.reference); }],
     ['successor not later', f => { f.canonical(); transitionLeagueJob(f.db, f.retry.reference, 'COMPLETED'); f.db.prepare('UPDATE league_jobs SET sequence=100 WHERE reference=?').run(f.original.reference); }],
