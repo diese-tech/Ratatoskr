@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import type { DiscordLeagueMember, LeagueSnapshot } from '../../domain/leagueOperations.js';
+import { leagueFindingMemberId, type DiscordLeagueMember, type LeagueSnapshot } from '../../domain/leagueOperations.js';
 export type VerifiedMember = {
   member: DiscordLeagueMember | null;
   managedRoleIds: string[];
@@ -96,7 +96,7 @@ export function replaceFullLeagueFindings(
     ];
     const groups = new Map<string, string[]>();
     diagnostics.forEach((diagnostic, index) => {
-      const id = ids.find((id) => diagnostic.split(/\s+/).includes(id));
+      const id = leagueFindingMemberId(snapshot, diagnostic);
       const key = id ? `member:${id}` : `sheet:${diagnostic}`;
       groups.set(key, [...(groups.get(key) ?? []), humanized[index]!]);
     });

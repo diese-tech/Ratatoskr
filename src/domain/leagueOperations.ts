@@ -118,6 +118,12 @@ function canonicalNames(snapshot: LeagueSnapshot): Map<string, string> {
   return result;
 }
 
+/** The player an audit finding is about: its first word that is a known Discord ID, whatever the wording. */
+export function leagueFindingMemberId(snapshot: LeagueSnapshot, finding: string): string | undefined {
+  const ids = new Set([...snapshot.names, ...snapshot.rosters, ...snapshot.discordMembers].map((row) => row.discordId));
+  return finding.split(/\s+/).find((word) => ids.has(word));
+}
+
 export function auditLeagueRoster(
   snapshot: LeagueSnapshot,
   options: {
