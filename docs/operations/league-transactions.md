@@ -120,7 +120,7 @@ Keep the service-account JSON sealed. Share both workbooks with the service-acco
 
 ## Failure meaning
 
-- **Nothing changed / reconciliation ticket:** a source is malformed or Discord, the private workbook, and the public workbook disagree. Ratatoskr leaves every source untouched, records a stable `YSL-REC-...` reference, and displays it in League Ops Status. Reconcile the named surfaces manually, then retry; a clean audit resolves the ticket.
+- **Nothing changed / reconciliation ticket:** a source is malformed or Discord, the private workbook, and the public workbook disagree. Ratatoskr leaves every source untouched, records a stable `YSL-REC-...` reference, and displays it in League Ops Status. Reconcile the named surfaces manually, then retry; a clean audit resolves the ticket. Its staff alert states that no changes were made. A change stopped this way from League tools already appears in Saved actions, so its ticket counts as reported and is not posted again after a restart. Interrupted audit repairs may be partial and keep the cautious "some changes may already have happened" alert.
 - **Failed and rolled back:** Discord rejected a role change, and Ratatoskr confirmed the original roles were restored.
 - **Reconciliation required:** an external write may be partial. Do not rerun the same roster move. Use the YSL reference in Railway logs and inspect Discord, Current Rosters, Player Name History, the public division roster, and Transaction History.
 - **Notice/history pending:** the roster move and sheet values are complete. Startup and dirty-state recovery retry the missing notice/history and uses the YSL reference to avoid duplicate history rows.

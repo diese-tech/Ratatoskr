@@ -173,10 +173,11 @@ function errorWithReference(error: unknown, reference: string): Error & { refere
 
 export class LeagueReconciliationTicketError extends Error {
   readonly leagueReconciliationTicket = true;
-  readonly operationalCode?: string;
-  readonly operationalSummary?: string;
-  readonly operationalNext?: string;
-  readonly operationalNoChanges?: true;
+  // Every ticket of this kind is opened before the first write, so staff alerts say so.
+  readonly operationalCode: string = 'LEAGUE_RECORDS_MISMATCH';
+  readonly operationalSummary: string = 'Rat stopped a player change before making it because the league records did not match.';
+  readonly operationalNext: string = 'Open League tools from the League Status card and fix the listed roster problems. If the player change is still needed, start it from a fresh preview.';
+  readonly operationalNoChanges = true;
 
   constructor(message: string, readonly reference: string, cause?: unknown) {
     super(message);
@@ -185,7 +186,6 @@ export class LeagueReconciliationTicketError extends Error {
       this.operationalCode = cause.operationalCode;
       this.operationalSummary = cause.operationalSummary;
       this.operationalNext = cause.operationalNext;
-      this.operationalNoChanges = true;
     }
   }
 }
@@ -677,10 +677,13 @@ export async function reconcilePendingLeagueTransactions(input: {
   }
 
   for (const ticket of listUndeliveredLeagueReconciliationTickets(input.db)) {
-    const error = new LeagueReconciliationTicketError(
-      `Ratatoskr made no changes. Reconcile Discord, Current Rosters, Player Name History, and the public roster, then retry. ${ticket.summary}`,
-      ticket.reference,
-    );
+    // An interrupted audit repair may be partial; only pre-write transaction tickets made no changes.
+    const error = ticket.fingerprint.startsWith('audit-repair:')
+      ? new Error(ticket.summary)
+      : new LeagueReconciliationTicketError(
+        `Ratatoskr made no changes. Reconcile Discord, Current Rosters, Player Name History, and the public roster, then retry. ${ticket.summary}`,
+        ticket.reference,
+      );
     const report = await input.reportError?.(ticket.reference, error);
     if (report?.staffDelivered) markLeagueReconciliationTicketAlerted(input.db, ticket.reference);
   }
