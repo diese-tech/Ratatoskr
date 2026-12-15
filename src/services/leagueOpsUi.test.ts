@@ -266,6 +266,22 @@ test('private Fluxcord controls reject another actor, another guild and revoked 
   } finally { h.release(); h.close(); }
 });
 
+// Codex P1 on #220/#221: a review redrawn in place must not be approved by a popup that showed the old one.
+test('an open approval popup cannot approve a review that changed after it opened', async () => {
+  const h = await harness();
+  try {
+    await h.preview();
+    const popup = h.modals.at(-1)!.custom_id;
+    await h.setData(data => { data.transaction = { ...data.transaction!, approval: 'rebuilt-review' }; });
+    await h.dispatch(popup, 'admin', 'g', EventKind.ModalSubmit, { confirm: 'CONFIRM' });
+    assert.equal(h.count(), 0);
+    assert.match(JSON.stringify(h.edits.at(-1)), /The review changed after that popup opened, so nothing was saved/);
+    await h.click('Approve player change');
+    await h.dispatch(h.modals.at(-1)!.custom_id, 'admin', 'g', EventKind.ModalSubmit, { confirm: 'CONFIRM' });
+    await until(() => h.count() === 1);
+  } finally { h.release(); h.close(); }
+});
+
 test('expired Fluxcord modal cannot resume an old approval', async () => {
   const h = await harness();
   try {

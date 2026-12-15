@@ -14,7 +14,9 @@ export type LeagueOpsPanelData = { snapshot: LeagueOpsSnapshot; page: number; se
   selectedOperation?: LeagueOpsOperation; replacement?: ReviewAccountReplacementPreview; transaction?: ReviewTransactionPreview;
   repair?: ReviewRepairPreview;
   recovery?: ReviewRecoveryPreview;
-  samePlayerConfirmed?: boolean; busy: boolean; notice: string; queued?: string };
+  samePlayerConfirmed?: boolean; busy: boolean; notice: string; queued?: string;
+  /** The review the latest approval popup showed. Fluxcord keeps only the newest popup live, so this binds it. */
+  approvalShown?: string };
 const PAGE_SIZE = 5;
 const NOTHING_YET = 'Nothing changes until you press Confirm.';
 /** Each panel sends one fix; after that its change buttons stay off on purpose (#206 rule 7). */
@@ -36,7 +38,10 @@ export function leagueCheckDetailPages(details: readonly string[]): string[] {
   }
   return pages;
 }
-const clearedPreview = { replacement: undefined, transaction: undefined, repair: undefined, recovery: undefined, samePlayerConfirmed: undefined };
+const clearedPreview = { replacement: undefined, transaction: undefined, repair: undefined, recovery: undefined, samePlayerConfirmed: undefined, approvalShown: undefined };
+/** Identity of the exact review on screen; every preview gets a fresh one. */
+const reviewIdentity = (data: DeepReadonly<LeagueOpsPanelData>) => data.recovery?.approvalReference ?? data.replacement?.approvalReference
+  ?? data.repair?.approvalReference ?? data.transaction?.approval;
 /** Shown whenever an operator leaves a review without approving it, so a dropped preview is never silent (#219). */
 export const LEAGUE_OPS_NOT_SAVED = 'Your change was not saved. Nothing was changed. Open the problem again when you’re ready to review it.';
 const hasPreview = (data: DeepReadonly<LeagueOpsPanelData>) => !data.queued && !!(data.replacement || data.transaction || data.repair || data.recovery);
@@ -212,9 +217,15 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
     if (data.busy || data.queued || [data.replacement, data.transaction, data.repair, data.recovery].filter(Boolean).length !== 1) return;
     if (event.kind !== EventKind.ModalSubmit) {
       if (data.recovery && !data.recovery.canConfirm) return;
+      event.session.data.approvalShown = reviewIdentity(data);
       await event.ui.showModal(modal({ title: data.recovery ? 'Close checked action' : data.replacement ? 'Save account replacement' : data.repair ? leagueFixLabel(data.repair.action) : 'Save this player change' },
         text(leagueOpsPreviewText(data).slice(0, 2000)),
         input({ id: 'confirm', label: data.recovery ? 'Type HISTORY REVIEWED after checking history' : 'Type CONFIRM to approve this exact preview', required: true, maxLength: 20 })));
+      return;
+    }
+    // The review can be redrawn in place (replacement, announcement) while a popup stays open: approve only what it showed.
+    if (!data.approvalShown || data.approvalShown !== reviewIdentity(data)) {
+      event.mutate(d => { d.notice = `The review changed after that popup opened, so nothing was saved. Check the changes below, then press ${approvalLabel(d)} again.`; });
       return;
     }
     if (String(event.inputs?.confirm).trim() !== (data.recovery ? 'HISTORY REVIEWED' : 'CONFIRM')) {
