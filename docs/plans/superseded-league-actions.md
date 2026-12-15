@@ -45,7 +45,12 @@ completed successor reference only if all of the following hold:
    matches the selected action kind. A worker-only completed result is not proof.
 
 Actor identity is not part of this proof. Unlinked same-selection actions do not
-resolve the original. Pending, failed, partial, mismatched, cross-guild and
+resolve the original, except player exits (drop, self-drop, departure, quiet
+departure): a later unlinked exit with identical selections, no retry link of
+its own and the same completed canonical proof resolves it, because repeating the
+same exit changes nothing more. This covers a blocked exit later recorded from a
+fresh Review problems panel (2026-12-15). Trades, pickups and renames still
+require the explicit link. Pending, failed, partial, mismatched, cross-guild and
 evidence-bearing originals stay visible. Use this proof for unfinished and
 actionable inventory; the dashboard and private panels already share these
 repository entrypoints. Avoid a second count/filter implementation.
