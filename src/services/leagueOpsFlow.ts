@@ -14,7 +14,9 @@ export type LeagueOpsPanelData = { snapshot: LeagueOpsSnapshot; page: number; se
   selectedOperation?: LeagueOpsOperation; replacement?: ReviewAccountReplacementPreview; transaction?: ReviewTransactionPreview;
   repair?: ReviewRepairPreview;
   recovery?: ReviewRecoveryPreview;
-  samePlayerConfirmed?: boolean; busy: boolean; notice: string; queued?: string };
+  samePlayerConfirmed?: boolean; busy: boolean; notice: string; queued?: string;
+  /** The review the latest approval popup showed. Fluxcord keeps only the newest popup live, so this binds it. */
+  approvalShown?: string };
 const PAGE_SIZE = 5;
 const NOTHING_YET = 'Nothing changes until you press Confirm.';
 /** Each panel sends one fix; after that its change buttons stay off on purpose (#206 rule 7). */
@@ -36,7 +38,16 @@ export function leagueCheckDetailPages(details: readonly string[]): string[] {
   }
   return pages;
 }
-const clearedPreview = { replacement: undefined, transaction: undefined, repair: undefined, recovery: undefined, samePlayerConfirmed: undefined };
+const clearedPreview = { replacement: undefined, transaction: undefined, repair: undefined, recovery: undefined, samePlayerConfirmed: undefined, approvalShown: undefined };
+/** Identity of the exact review on screen; every preview gets a fresh one. */
+const reviewIdentity = (data: DeepReadonly<LeagueOpsPanelData>) => data.recovery?.approvalReference ?? data.replacement?.approvalReference
+  ?? data.repair?.approvalReference ?? data.transaction?.approval;
+/** Shown whenever an operator leaves a review without approving it, so a dropped preview is never silent (#219). */
+export const LEAGUE_OPS_NOT_SAVED = 'Your change was not saved. Nothing was changed. Open the problem again when you’re ready to review it.';
+const hasPreview = (data: DeepReadonly<LeagueOpsPanelData>) => !data.queued && !!(data.replacement || data.transaction || data.repair || data.recovery);
+/** Leaves any review: clears the unapproved preview and says so, instead of resetting the notice silently. */
+const leaveReview = (data: LeagueOpsPanelData) => { const dropped = hasPreview(data); Object.assign(data, clearedPreview); data.notice = dropped ? LEAGUE_OPS_NOT_SAVED : ''; };
+const approvalLabel = (data: DeepReadonly<LeagueOpsPanelData>) => data.recovery ? 'Close checked action' : data.replacement ? 'Change Discord account' : data.repair ? leagueFixLabel(data.repair.action) : 'Approve player change';
 export function leagueOpsPreviewText(data: DeepReadonly<Pick<LeagueOpsPanelData, 'replacement' | 'transaction' | 'repair' | 'recovery'>>): string {
   const replacement = data.replacement;
   if (replacement) {
@@ -85,7 +96,7 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
     // Fluxcord 0.2.2 keeps modal nonces on ordinary redraws and same-screen go.
     // Two navigation transitions invalidate pending modals without a new session.
     const activeScreen = event.session.screen;
-    const previewScreen = activeScreen === 'preview' || activeScreen === 'confirmation';
+    const previewScreen = activeScreen === 'preview';
     const screen = previewScreen
       ? event.session.data.replacement || event.session.data.repair || event.session.data.transaction?.exit ? 'issue' : 'operation'
       : activeScreen;
@@ -158,16 +169,25 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
     if (event.session.data.busy || event.session.data.queued) return;
     const issue = event.session.data.selectedIssue;
     if (!issue?.oldDiscordId) return;
+    // No popup here: the only popup on this path is the approval itself (#219).
+    event.ui.go('preview');
+    run(event, async () => ({ ...clearedPreview, transaction: await service.previewExit(event.actorId, issue, kind),
+      notice: 'Review every change below. Nothing has changed yet.' }));
+  });
+  // Optional replacement for a departure or self-drop. It only redraws the review; it never saves.
+  const exitReplacement = action<LeagueOpsPanelData>()(async event => {
+    const { busy, queued, transaction, selectedIssue: issue } = event.session.data;
+    if (busy || queued || !transaction?.exit || !issue?.oldDiscordId) return;
+    const [kind, , current] = JSON.parse(transaction.selections) as ['departure' | 'self-drop', string, string | null];
     if (event.kind !== EventKind.ModalSubmit) {
-      await event.ui.showModal(modal({ title: kind === 'departure' ? 'Player left the league' : 'Player self-dropped' },
-        text(`Player: ${leagueFindingTitle(issue.finding)}. Leave replacement blank for none. Nothing changes until you review and confirm.`),
-        input({ id: 'replacement', label: 'Replacement Discord ID (optional)', required: false, maxLength: 20 })));
+      await event.ui.showModal(modal({ title: 'Replacement player' },
+        text('This only updates the review. Nothing is saved until you approve the change. Leave it blank for no replacement.'),
+        input({ id: 'replacement', label: 'Replacement Discord ID (optional)', required: false, maxLength: 20, ...(current ? { value: current } : {}) })));
       return;
     }
     const replacementId = String(event.inputs?.replacement ?? '').trim();
-    event.ui.go('preview');
     run(event, async () => ({ ...clearedPreview, transaction: await service.previewExit(event.actorId, issue, kind, replacementId || undefined),
-      notice: 'Review every change below. Nothing has changed yet.' }));
+      notice: `${replacementId ? 'Replacement added' : 'No replacement'}. Review every change below. Nothing has changed yet.` }));
   });
   const departure = exitPreview('departure');
   const selfDrop = exitPreview('self-drop');
@@ -197,13 +217,19 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
     if (data.busy || data.queued || [data.replacement, data.transaction, data.repair, data.recovery].filter(Boolean).length !== 1) return;
     if (event.kind !== EventKind.ModalSubmit) {
       if (data.recovery && !data.recovery.canConfirm) return;
-      await event.ui.showModal(modal({ title: data.recovery ? 'Close checked action' : data.replacement ? 'Confirm account replacement' : data.repair ? leagueFixLabel(data.repair.action) : 'Confirm player change' },
+      event.session.data.approvalShown = reviewIdentity(data);
+      await event.ui.showModal(modal({ title: data.recovery ? 'Close checked action' : data.replacement ? 'Save account replacement' : data.repair ? leagueFixLabel(data.repair.action) : 'Save this player change' },
         text(leagueOpsPreviewText(data).slice(0, 2000)),
         input({ id: 'confirm', label: data.recovery ? 'Type HISTORY REVIEWED after checking history' : 'Type CONFIRM to approve this exact preview', required: true, maxLength: 20 })));
       return;
     }
+    // The review can be redrawn in place (replacement, announcement) while a popup stays open: approve only what it showed.
+    if (!data.approvalShown || data.approvalShown !== reviewIdentity(data)) {
+      event.mutate(d => { d.notice = `The review changed after that popup opened, so nothing was saved. Check the changes below, then press ${approvalLabel(d)} again.`; });
+      return;
+    }
     if (String(event.inputs?.confirm).trim() !== (data.recovery ? 'HISTORY REVIEWED' : 'CONFIRM')) {
-      event.mutate(d => { d.notice = data.recovery ? 'Type HISTORY REVIEWED after checking the preserved history.' : 'Type CONFIRM to approve the changes shown here.'; });
+      event.mutate(d => { d.notice = `Your change was not saved. Nothing was changed. To save it, press ${approvalLabel(d)} and type ${data.recovery ? 'HISTORY REVIEWED after checking the preserved history' : 'CONFIRM'}.`; });
       return;
     }
     const reviewedReplacement = data.replacement;
@@ -227,9 +253,9 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
       notice: 'Saved action loaded. Closing this panel does not cancel accepted work.' }), true);
   });
   const navigation = (kit: ScreenKit<LeagueOpsPanelData>) => row({},
-    kit.Button({ label: 'Roster problems', secondary: true, onClick: event => { if (event.session.data.busy) return; event.mutate(d => { d.page = 0; Object.assign(d, clearedPreview); d.notice = ''; }); event.ui.go('issues'); } }),
-    kit.Button({ label: 'Saved actions', secondary: true, onClick: event => { if (event.session.data.busy) return; event.mutate(d => { d.page = 0; Object.assign(d, clearedPreview); d.notice = ''; }); event.ui.go('operations'); } }),
-    kit.Button({ label: 'Check details', secondary: true, onClick: event => { if (!event.session.data.busy) { event.mutate(d => { d.page = 0; }); event.ui.go('checks'); } } }),
+    kit.Button({ label: 'Roster problems', secondary: true, onClick: event => { if (event.session.data.busy) return; event.mutate(d => { d.page = 0; leaveReview(d); }); event.ui.go('issues'); } }),
+    kit.Button({ label: 'Saved actions', secondary: true, onClick: event => { if (event.session.data.busy) return; event.mutate(d => { d.page = 0; leaveReview(d); }); event.ui.go('operations'); } }),
+    kit.Button({ label: 'Check details', secondary: true, onClick: event => { if (!event.session.data.busy) { event.mutate(d => { d.page = 0; if (hasPreview(d)) leaveReview(d); }); event.ui.go('checks'); } } }),
     kit.Button({ label: 'Reload saved status', secondary: true, onClick: refresh }),
     kit.Button({ label: 'Close panel', secondary: true, onClick: event => event.ui.exit() }));
   // Paging buttons appear only when there is somewhere to go, so none sit greyed out without a reason.
@@ -319,22 +345,19 @@ export function createLeagueOpsFlow(service: LeagueOpsReviewService, ended: (id:
       text(leagueOpsText(pages[page]!, 3000)), text(data.notice || 'These are saved check results.'), ...(data.queued ? [text(leagueOpsLockedText(data.queued))] : []),
       ...(buttons.length ? [row({}, ...buttons)] : []), navigation(kit)));
   });
-  const approvalLabel = (data: DeepReadonly<LeagueOpsPanelData>) => data.recovery ? 'Close checked action' : data.replacement ? 'Change Discord account' : data.repair ? leagueFixLabel(data.repair.action) : 'Approve player change';
   const preview = screen<LeagueOpsPanelData>()((data, kit) => data.queued ? view({}, container({ color: 0x2f6844 },
     text({ title: 'League tools · Action accepted' }, data.notice || `Accepted saved action: ${data.queued}. Inspect it for the current status.`),
     text(leagueOpsLockedText(data.queued)), text('Closing this panel does not cancel accepted work. Use the main button on the latest League Status card for another independent review.'),
     row({}, kit.Button({ label: 'View submitted action', secondary: true, onClick: submittedAction })), navigation(kit))) : view({}, container({ color: 0x2f6844 },
     text({ title: 'League tools · Review changes' }, leagueOpsText(leagueOpsPreviewText(data), 3400)),
     ...statusLines(data, `${NOTHING_YET} The button below opens the final check.`),
+    text(`Not saved yet. To save this change, press ${approvalLabel(data)} and type ${data.recovery ? 'HISTORY REVIEWED' : 'CONFIRM'} in the popup.`),
     ...(data.recovery && !data.recovery.canConfirm ? [text('Fix the problems listed above first. This action can be closed once Discord and our records agree.')] : []),
     row({}, kit.Button({ label: approvalLabel(data), disabled: data.busy || !!data.queued || (data.recovery && !data.recovery.canConfirm) || (!data.replacement && !data.transaction && !data.repair && !data.recovery), onClick: confirm }),
-      kit.Button({ label: 'Cancel and close', secondary: true, onClick: e => e.ui.exit() })), navigation(kit))));
-  const confirmation = screen<LeagueOpsPanelData>()((data, kit) => view({}, container({ color: 0x2f6844 },
-    text({ title: 'League tools · Confirm changes' }, leagueOpsText(leagueOpsPreviewText(data), 3400)),
-    ...statusLines(data), row({}, kit.Button({ label: 'Confirm changes', success: true, disabled: data.busy || !!data.queued, onClick: confirm }),
-      kit.Button({ label: 'Close panel', secondary: true, onClick: e => e.ui.exit() })), navigation(kit))));
-  return flow<LeagueOpsPanelData>('review', { screens: { issues: issueScreen, operations, issue, operation, preview, confirmation, checks },
+      ...(data.transaction?.exit ? [kit.Button({ label: 'Replacement player', secondary: true, disabled: data.busy, onClick: exitReplacement })] : []),
+      kit.Button({ label: 'Close without saving', secondary: true, onClick: e => e.ui.exit() })), navigation(kit))));
+  return flow<LeagueOpsPanelData>('review', { screens: { issues: issueScreen, operations, issue, operation, preview, checks },
     first: 'issues', initialData: { snapshot: { issues: [], operations: [] }, page: 0, busy: false, notice: `Choose Roster problems or Saved actions. ${NOTHING_YET}` }, ttlMs: 10 * 60_000,
-    parting: { note: 'Use the main button on the latest League Status message in staff-ops. Start a new review; expired confirmations are not used again.' } },
+    parting: { note: 'Any change you didn’t approve was not saved, and nothing was changed. Use the main button on the latest League Status message in staff-ops to start a new review. Expired confirmations are not used again.' } },
     { policy: policy.all(policy.owner(), policy.privilege('OPERATIONS')), onSessionEnd: event => ended(event.sessionId) });
 }
