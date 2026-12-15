@@ -257,6 +257,24 @@ test('stale approved plan after queue wait is blocked for review without any ext
     f.db.close();
   }
 });
+test('a panel change stopped before writing marks its ticket reported so restart does not post it again', async () => {
+  const f = await fixture();
+  f.sheets.assertUnchanged = async () => { throw Error('Sheets changed after the read.'); };
+  try {
+    const job = f.runtime.worker.enqueue('transaction', f.intent(), 'approval');
+    f.runtime.worker.start();
+    const blocked = await settled(f, job.reference);
+    assert.equal(blocked.status, 'BLOCKED_REVIEW');
+    assert.equal(f.writes, 0);
+    const tickets = f.db.prepare('SELECT status, alerted_at FROM league_reconciliation_tickets').all() as { status: string; alerted_at: string | null }[];
+    assert.equal(tickets.length, 1);
+    assert.equal(tickets[0]!.status, 'open');
+    assert.ok(tickets[0]!.alerted_at);
+  } finally {
+    f.runtime.stop();
+    f.db.close();
+  }
+});
 test('execution rechecks approving actor access after queueing', async () => {
   const f = await fixture();
   try {

@@ -175,7 +175,27 @@ test('a delivered league reconciliation ticket is marked alerted and gives staff
   );
   assert.ok(getLeagueReconciliationTicket(f.db, 'YSL-REC-TEST')?.alertedAt);
   assert.match(f.sent[0].content, /updating the league records/);
-  assert.match(f.sent[0].content, /Check Discord roles, both roster sheets/);
+  assert.match(f.sent[0].content, /No changes were made/);
+  assert.match(f.sent[0].content, /fix the listed roster problems/);
+  assert.doesNotMatch(f.sent[0].content, /may already have happened/);
+  f.db.close();
+});
+
+test('a restart alert for a stopped player change says no changes were made; an interrupted repair stays cautious', async (t) => {
+  const f = fixture();
+  t.mock.method(console, 'error', () => undefined);
+  const ticket = new LeagueReconciliationTicketError(
+    'Ratatoskr made no changes. Reconcile Discord, Current Rosters, Player Name History, and the public roster, then retry. League audit failed. Old finding.',
+    'YSL-REC-STALE',
+  );
+  await reportOperationalError(f.client, f.db, leagueTransactionReconciliationContext('guild', ticket.message), ticket, { reference: 'YSL-REC-STALE', retryUndelivered: true });
+  assert.match(f.sent[0].content, /stopped a player change before making it/);
+  assert.match(f.sent[0].content, /No changes were made/);
+  assert.doesNotMatch(f.sent[0].content, /may already have happened|Old finding/);
+  const repair = new Error('Roster finding. League audit repair was interrupted. Discord roles or managed roster sheets may be partially applied; manual reconciliation is required.');
+  await reportOperationalError(f.client, f.db, leagueTransactionReconciliationContext('guild', repair.message), repair, { reference: 'YSL-AUD-REPAIR', retryUndelivered: true });
+  assert.match(f.sent[1].content, /Some changes may already have happened/);
+  assert.doesNotMatch(f.sent[1].content, /No changes were made/);
   f.db.close();
 });
 

@@ -7,6 +7,7 @@ import {
   listOpenLeagueReconciliationTickets,
   listLeagueMutationProblems,
   hasPendingLeagueDeliveries,
+  markLeagueReconciliationTicketAlerted,
 } from '../db/repositories/leagueOperations.js';
 import { getLeagueAuditRepair, markLeagueAuditRepairReconciliationRequired } from '../db/repositories/leagueAuditRepairs.js';
 import { listActionableLeagueJobs, transitionLeagueJob } from '../db/repositories/leagueJobs.js';
@@ -17,6 +18,7 @@ import {
 } from '../db/repositories/leagueVerifiedState.js';
 import {
   executeLeagueTransaction,
+  LeagueReconciliationTicketError,
   LeagueTransactionPreviewChangedError,
   reconcilePendingLeagueTransactions,
 } from './leagueTransactions.js';
@@ -200,8 +202,12 @@ export function createLeagueOpsRuntime(input: {
             );
           if (error instanceof LeagueMutationValidationError)
             throw new LeagueJobBlockedError('BLOCKED_REVIEW', error.message);
-          if (error && typeof error === 'object' && 'leagueReconciliationTicket' in error)
+          if (error && typeof error === 'object' && 'leagueReconciliationTicket' in error) {
+            // Saved actions now shows this stopped change to staff, so restart recovery
+            // must not post the same (by then stale) ticket to staff-ops later.
+            if (error instanceof LeagueReconciliationTicketError) markLeagueReconciliationTicketAlerted(db, error.reference);
             throw new LeagueJobBlockedError('BLOCKED_REVIEW', error instanceof Error ? error.message : String(error));
+          }
           throw error;
         } finally {
           refresh();

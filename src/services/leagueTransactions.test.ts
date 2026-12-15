@@ -806,6 +806,9 @@ test('startup recovery turns an interrupted audit repair into one durable staff 
     db: f.db, sheets: f.sheets, discord: f.discord,
     reportError: async (reference, error) => {
       assert.equal(reference, 'YSL-AUD-FIX-CRASH');
+      // A possibly partial repair must never be reported as a no-change stop.
+      assert.equal(error instanceof LeagueReconciliationTicketError, false);
+      assert.doesNotMatch(error instanceof Error ? error.message : String(error), /made no changes/i);
       reports.push(error instanceof Error ? error.message : String(error));
       return { staffDelivered: true };
     },
