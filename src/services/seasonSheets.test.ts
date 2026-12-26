@@ -138,3 +138,12 @@ test('the gateway copies a tab to the end and widens only a narrow grid', async 
     { requests: [{ appendDimension: { sheetId: 7, dimension: 'COLUMNS', length: 1 } }] },
   ]);
 });
+
+test('access lost during the last sheet read stops the reset before any write', async () => {
+  const gateway = new FakeGateway();
+  const service = new SeasonSheetsService(gateway, 'admin');
+  const plan = await service.previewReset({ seasonNumber: 1, startedAt: null });
+  let checks = 0;
+  await assert.rejects(service.applyReset(plan, async () => { if (++checks === 2) throw new Error('access lost'); }), /access lost/);
+  assert.deepEqual(gateway.writes, []);
+});

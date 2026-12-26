@@ -205,6 +205,7 @@ export function resolveOpenLeagueReconciliationTickets(db: Database.Database, gu
           AND r.status IN ('applying', 'reconciliation_required'))
       AND NOT EXISTS (SELECT 1 FROM league_transactions t
         WHERE t.reference = league_reconciliation_tickets.reference
+          AND t.reference NOT IN (SELECT reference FROM league_transaction_checks)
           AND t.status IN ('applying_discord', 'applying_sheets', 'announcement_pending', 'reconciliation_required'))`).run(guildId).changes;
 }
 
@@ -279,6 +280,7 @@ export function listOpenLeagueReconciliationTickets(db: Database.Database, guild
 
 export function listLeagueMutationProblems(db: Database.Database, guildId: string): string[] {
   const rows = db.prepare(`SELECT reference FROM league_transactions WHERE guild_id=? AND status='reconciliation_required'
+      AND reference NOT IN (SELECT reference FROM league_transaction_checks)
     UNION SELECT reference FROM league_audit_repairs WHERE guild_id=? AND status='reconciliation_required'
     UNION SELECT reference FROM league_account_replacements WHERE guild_id=? AND status NOT IN ('prepared','completed','failed')`).all(guildId,guildId,guildId) as Array<{reference:string}>;
   return rows.map(row=>row.reference);

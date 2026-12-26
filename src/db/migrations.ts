@@ -995,6 +995,13 @@ export const migrations: Migration[] = [
         changed_by TEXT NOT NULL,
         changed_at TEXT NOT NULL
       );
+      -- An admin's statement that an interrupted player change was checked by hand. The change itself is kept as it was.
+      CREATE TABLE league_transaction_checks (
+        reference TEXT PRIMARY KEY,
+        guild_id TEXT NOT NULL,
+        checked_by TEXT NOT NULL,
+        checked_at TEXT NOT NULL
+      );
       CREATE TABLE league_season_previews (
         guild_id TEXT NOT NULL,
         actor_user_id TEXT NOT NULL,

@@ -17,7 +17,7 @@ import { acquireLeagueTransaction } from './leagueOperationCoordinator.js';
 const IN_PROGRESS = ['QUEUED', 'RETRYING', 'LOADING', 'VALIDATING', 'APPLYING', 'VERIFYING', 'RECONCILIATION_REQUIRED'];
 const CHANGED = 'The active season changed while Rat was closing it. Nothing was changed. Check /season status.';
 
-function closeBlockers(db: Database.Database, guildId: string): { blockers: string[]; manual: string[] } {
+function closeBlockers(db: Database.Database, guildId: string): { blockers: string[]; manual: Array<{ reference: string; text: string }> } {
   // Keyed by reference so one saved action is only listed once.
   const found = new Map<string, string>();
   const add = (reference: string, text: string) => {
@@ -40,7 +40,7 @@ function closeBlockers(db: Database.Database, guildId: string): { blockers: stri
     if (repair.guildId === guildId) add(repair.reference, 'A roster fix is not finished');
   // Interrupted player changes have no recovery in League tools, so only a person can say they were checked.
   const manual = [...found.keys()].filter((reference) => getLeagueTransaction(db, reference)?.status === 'reconciliation_required');
-  return { manual: manual.map((reference) => found.get(reference)!),
+  return { manual: manual.map((reference) => ({ reference, text: found.get(reference)! })),
     blockers: [...found].filter(([reference]) => !manual.includes(reference)).map(([, text]) => text) };
 }
 
@@ -62,12 +62,19 @@ export async function closeLeagueForSeason(input: {
   try {
     const { blockers, manual } = closeBlockers(db, guildId);
     if (blockers.length || (manual.length && !input.checkedByHand))
-      return { closed: false, blockers: [...blockers, ...(input.checkedByHand ? [] : manual)], canConfirmByHand: !blockers.length };
+      return { closed: false, blockers: [...blockers, ...(input.checkedByHand ? [] : manual.map((item) => item.text))], canConfirmByHand: !blockers.length };
     const changed = new Error(CHANGED);
     try {
       db.transaction(() => {
         if (input.archive && !input.archive()) throw changed;
         markLeagueOffSeason(db, input);
+        // Kept as history, but no longer unfinished work for this or any later season.
+        for (const { reference } of manual) {
+          db.prepare('INSERT INTO league_transaction_checks VALUES (?,?,?,?)')
+            .run(reference, guildId, input.actorUserId, input.now.toISOString());
+          db.prepare('UPDATE league_jobs SET dismissed_at=? WHERE reference=? AND guild_id=? AND dismissed_at IS NULL')
+            .run(input.now.toISOString(), reference, guildId);
+        }
         clearSeasonPreviews(db, guildId);
         for (const table of ['league_findings', 'league_verified_members', 'league_transaction_previews'])
           db.prepare(`DELETE FROM ${table} WHERE guild_id=?`).run(guildId);

@@ -199,6 +199,7 @@ test('checked by hand clears only interrupted player changes, and keeps their re
   try {
     createLeagueTransaction(db, { reference: 'CUT', guildId: 'g', kind: 'drop', actorUserId: 'a', payload: {} });
     transitionLeagueTransaction(db, 'CUT', 'applying_discord', 'reconciliation_required');
+    createOrGetLeagueReconciliationTicket(db, { reference: 'CUT', guildId: 'g', actorUserId: 'a', fingerprint: 'f', summary: 's' });
     const attempt = (checkedByHand: boolean) => closeLeagueForSeason({ db, operationScope: {}, guildId: 'g', seasonNumber: 1,
       actorUserId: 'a', publicSpreadsheetId: 'sheet', now: new Date(), checkedByHand });
     const refused = await attempt(false);
@@ -209,5 +210,9 @@ test('checked by hand clears only interrupted player changes, and keeps their re
     transitionLeagueTransaction(db, 'LIVE', 'applying_discord', 'failed');
     assert.deepEqual(await attempt(true), { closed: true });
     assert.equal(getLeagueTransaction(db, 'CUT')?.status, 'reconciliation_required');
+    const { listLeagueMutationProblems } = await import('../db/repositories/leagueOperations.js');
+    assert.equal(getLeagueReconciliationTicket(db, 'CUT')?.status, 'resolved');
+    assert.deepEqual(listLeagueMutationProblems(db, 'g'), []); // does not follow into the next season
+    assert.deepEqual(db.prepare('SELECT reference,checked_by FROM league_transaction_checks').all(), [{ reference: 'CUT', checked_by: 'a' }]);
   } finally { db.close(); }
 });

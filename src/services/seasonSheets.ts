@@ -128,6 +128,7 @@ export class SeasonSheetsService {
 
     await authorizeBeforeWrite();
     state = await this.inspect(plan);
+    await authorizeBeforeWrite(); // again after that slow read, right before the first write (AGENTS.md)
 
     const write = async (step: () => Promise<void>) => {
       try { await step(); }
