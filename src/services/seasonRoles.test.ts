@@ -145,3 +145,13 @@ test('access lost during the first member read stops the whole step before any r
   assert.equal(checks, 2);
   assert.deepEqual(state.writes, []);
 });
+
+test('an approving admin who left the server stops the step; players are not reported as gone', async () => {
+  const members = everyone(3);
+  const state = fake(rolesOf(members));
+  let checks = 0;
+  await assert.rejects(() => run(state.discord, plan(members), async () => {
+    if (++checks > 1) throw discordError(RESTJSONErrorCodes.UnknownMember);
+  }), { code: RESTJSONErrorCodes.UnknownMember });
+  assert.deepEqual(state.writes, []);
+});
