@@ -126,7 +126,8 @@ export function listPendingLeagueAnnouncements(db: Database.Database): LeagueTra
 export function listInterruptedLeagueTransactions(db: Database.Database): LeagueTransaction[] {
   const rows = db.prepare(`SELECT * FROM league_transactions
     WHERE status IN ('applying_discord', 'applying_sheets')
-      OR (status = 'reconciliation_required' AND reconciliation_alerted_at IS NULL)
+      OR (status = 'reconciliation_required' AND reconciliation_alerted_at IS NULL
+        AND reference NOT IN (SELECT reference FROM league_transaction_checks))
     ORDER BY created_at, reference`).all() as TransactionRow[];
   return rows.map(toTransaction);
 }

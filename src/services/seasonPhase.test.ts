@@ -210,8 +210,9 @@ test('checked by hand clears only interrupted player changes, and keeps their re
     transitionLeagueTransaction(db, 'LIVE', 'applying_discord', 'failed');
     assert.deepEqual(await attempt(true), { closed: true });
     assert.equal(getLeagueTransaction(db, 'CUT')?.status, 'reconciliation_required');
-    const { listLeagueMutationProblems } = await import('../db/repositories/leagueOperations.js');
+    const { listInterruptedLeagueTransactions, listLeagueMutationProblems } = await import('../db/repositories/leagueOperations.js');
     assert.equal(getLeagueReconciliationTicket(db, 'CUT')?.status, 'resolved');
+    assert.deepEqual(listInterruptedLeagueTransactions(db), []); // no new alert after a restart
     assert.deepEqual(listLeagueMutationProblems(db, 'g'), []); // does not follow into the next season
     assert.deepEqual(db.prepare('SELECT reference,checked_by FROM league_transaction_checks').all(), [{ reference: 'CUT', checked_by: 'a' }]);
   } finally { db.close(); }
