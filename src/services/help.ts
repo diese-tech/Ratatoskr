@@ -86,8 +86,13 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
     ],
   },
   {
-    title: '🧊 Season Turnover Commands',
+    title: '🧊 Season Turnover Commands (in order)',
     entries: [
+      {
+        usage: '/season close number:<n> [confirm:true] [checked:true]',
+        description:
+          'Admin: run first. Previews, then archives the season number and pauses roster checks and player changes. Channels stay unchanged. Add checked:true only if Rat asks.',
+      },
       {
         usage: '/season clear-rosters confirm:true',
         description:
@@ -117,11 +122,6 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
         usage: '/season status [number:<n>]',
         description:
           'Checks the active or selected season category and channels without changing, creating, or repairing anything.',
-      },
-      {
-        usage: '/season close number:<n> [confirm:true]',
-        description:
-          'Previews the season. Re-run with the season number and confirm:true to archive it and pause roster checks. Discord channels stay unchanged.',
       },
       {
         usage: '/scout config [operations_channel:<#scout-ops>] [timezone:<time zone>] [bind_emoji:true]',
