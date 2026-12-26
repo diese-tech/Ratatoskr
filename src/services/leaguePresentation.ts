@@ -5,7 +5,7 @@ export function leagueActionLabel(action: string): string {
     reinstate: 'Reinstatement', reinstatement: 'Reinstatement', trade: 'Trade', drop: 'Drop', 'self-drop': 'Self-drop', pickup: 'Pickup', rename: 'Name change', departure: 'Departure', 'departure-quiet': 'Departure (not announced)',
     'use-discord-name': 'Use Discord name', 'use-league-name': 'Use league name', 'use-roster-name': 'Use roster name',
     'repair-roles': 'Fix Discord roles', 'sync-public-roster': 'Update public roster', 'mark-inactive': 'Mark player inactive',
-    audit: 'Check rosters', panel: 'Update league message', heartbeat: 'Update league message',
+    audit: 'Check rosters', season: 'Season close', panel: 'Update league message', heartbeat: 'Update league message',
   };
   if (action.startsWith('reconcile ')) return `Check unfinished ${leagueActionLabel(action.slice(10)).toLowerCase()}`;
   return Object.hasOwn(labels, action) ? labels[action]! : 'League action';

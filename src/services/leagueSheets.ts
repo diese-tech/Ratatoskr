@@ -37,6 +37,10 @@ export interface LeagueSheetsGateway {
   append(spreadsheetId: string, range: string, values: CellRows, valueInputOption?: 'RAW' | 'USER_ENTERED'): Promise<void>;
   getSelfDropPresentation(spreadsheetId: string): Promise<SelfDropPresentation>;
   ensureSelfDropPresentation(spreadsheetId: string, presentation: { sheetId: number; writeLegend: boolean; addRule: boolean }): Promise<void>;
+  /** Copies a tab, formatting included, to a new last tab. Fails if the new name is taken. */
+  duplicateSheet?(spreadsheetId: string, sourceTitle: string, newTitle: string): Promise<void>;
+  /** Widens a tab's grid to at least this many columns. */
+  ensureColumnCount?(spreadsheetId: string, title: string, columnCount: number): Promise<void>;
 }
 
 export type LeagueSheetsConfig = {
@@ -209,6 +213,23 @@ export function createScheduledLeagueSheetsGateway(
         url: `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=properties(title),sheets(properties(sheetId,title))`,
       });
       return { title: data.properties.title, sheets: data.sheets.map(sheet => sheet.properties) };
+    },
+    async duplicateSheet(spreadsheetId, sourceTitle, newTitle) {
+      const { sheets } = await gateway.getWorkbookProperties!(spreadsheetId);
+      const source = sheets.find(sheet => sheet.title === sourceTitle);
+      if (!source) throw new Error(`${sourceTitle} sheet metadata could not be loaded.`);
+      await request({ method: 'POST', url: `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
+        data: { requests: [{ duplicateSheet: { sourceSheetId: source.sheetId, newSheetName: newTitle, insertSheetIndex: sheets.length } }] } });
+    },
+    async ensureColumnCount(spreadsheetId, title, columnCount) {
+      const data = await request<{ sheets: Array<{ properties: { sheetId: number; title: string; gridProperties: { columnCount: number } } }> }>({
+        url: `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets(properties(sheetId,title,gridProperties(columnCount)))`,
+      });
+      const sheet = data.sheets.find(entry => entry.properties.title === title)?.properties;
+      if (!sheet) throw new Error(`${title} sheet metadata could not be loaded.`);
+      const length = columnCount - sheet.gridProperties.columnCount;
+      if (length > 0) await request({ method: 'POST', url: `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
+        data: { requests: [{ appendDimension: { sheetId: sheet.sheetId, dimension: 'COLUMNS', length } }] } });
     },
     async getValuesBatch(spreadsheetId, ranges, options) {
       if (!ranges.length) return [];
@@ -720,6 +741,12 @@ export class LeagueSheetsService {
   async listRosterPlayers(): Promise<LeagueRosterRow[]> {
     const rows = await this.gateway.getValues(this.config.adminSpreadsheetId, ADMIN_ROSTERS_RANGE, { purpose: 'presentation' });
     return parseRosters(rows);
+  }
+
+  /** League Teams only, so the off-season never depends on last season's public sheet. */
+  async listTeams(): Promise<LeagueTeam[]> {
+    const [teams = []] = await this.readRanges(this.config.adminSpreadsheetId, [ADMIN_TEAMS_RANGE]);
+    return parseTeams(teams);
   }
 
   async load(discordMembers: DiscordLeagueMember[], freeAgentRoleId: string): Promise<LoadedLeagueSnapshot> {

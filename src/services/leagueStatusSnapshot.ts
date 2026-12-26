@@ -27,3 +27,16 @@ export function buildLeagueStatusSnapshot(input: {
     actions: [{ id: 'league-ops:open', label: clear ? 'Open league tools' : 'Review problems' }, { id: 'league-recovery:recheck', label: 'Check again' }],
   };
 }
+
+export function buildOffSeasonCard(input: { seasonNumber: number; unfinished: number }): PersistedLeagueOpsCard {
+  return {
+    title: 'League Status · Off-season',
+    description: [`Season ${input.seasonNumber} is closed. Roster checks and player changes are paused.`,
+      'People leaving the server or losing roles is expected.',
+      input.unfinished ? `${input.unfinished} season action${input.unfinished === 1 ? ' is' : 's are'} not finished.` : '',
+      'Use /season status to see the next steps.'].filter(Boolean).join('\n'),
+    footer: 'Rosters are not connected',
+    allowedMentions: false,
+    actions: [],
+  };
+}

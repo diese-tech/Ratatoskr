@@ -33,7 +33,8 @@ import { humanizeLeagueAuditIssues } from './leagueAuditPresentation.js';
 import { LeagueMemberGatewayThrottleError, LeagueMemberSnapshotUnavailableError, type LeagueMemberReadOptions } from './leagueMemberReads.js';
 import { DRAFT_PICK_FEATURE, draftPickHealthFinding, type DraftPickHealth } from './draftPickTracking.js';
 import { replaceLeagueFindings } from '../db/repositories/leagueVerifiedState.js';
-import { buildLeagueStatusSnapshot } from './leagueStatusSnapshot.js';
+import { buildLeagueStatusSnapshot, buildOffSeasonCard } from './leagueStatusSnapshot.js';
+import { getLeagueSeasonState, isLeagueOffSeason } from '../db/repositories/leagueSeasons.js';
 
 export type LeagueAuditCard = PersistedLeagueOpsCard;
 
@@ -180,21 +181,29 @@ export async function refreshLeagueOpsPanel(
   const prior = getLeagueAuditState(input.db, input.guildId);
   const alreadyReposted = input.repostQueuedAt && prior?.lastRepostAt
     && Date.parse(prior.lastRepostAt) >= Date.parse(input.repostQueuedAt);
-  const resources = listLeagueFindings(input.db, input.guildId);
+  const season = getLeagueSeasonState(input.db, input.guildId);
+  const offSeason = season?.phase === 'off-season';
+  // Old checks and tickets do not count while rosters are disconnected.
+  const resources = offSeason ? [] : listLeagueFindings(input.db, input.guildId);
   const issues = [
     ...new Set(resources.filter((entry) => entry.resourceKey !== 'connection' && entry.resourceKey !== DRAFT_PICK_FEATURE).flatMap((entry) => entry.findings)),
   ];
-  const tickets = listOpenLeagueReconciliationTickets(input.db, input.guildId);
+  const tickets = offSeason ? [] : listOpenLeagueReconciliationTickets(input.db, input.guildId);
   for (const ticket of tickets) if (!issues.includes(ticket.summary)) issues.push(ticket.summary);
   const mutationProblems = listLeagueMutationProblems(input.db, input.guildId);
   const jobs = listUnfinishedLeagueMutationJobs(input.db, input.guildId).filter(job => ['transaction', 'repair', 'account-replacement'].includes(job.type));
   const unfinished = new Set([...jobs.map(job => job.reference), ...mutationProblems, ...listIncompleteLeagueAuditRepairs(input.db).filter(repair => repair.guildId === input.guildId).map(repair => repair.reference)]);
-  const errorState = listLeagueFindings(input.db, input.guildId).some((entry) => entry.resourceKey === 'connection');
+  const errorState = resources.some((entry) => entry.resourceKey === 'connection');
   const result = errorState ? 'error' : issues.length || unfinished.size ? 'dirty' : 'clean';
   const reference = `YSL-AUD-${randomUUID().slice(0, 8).toUpperCase()}`;
-  const card = buildLeagueStatusSnapshot({ result, problems: issues.length, unfinished: unfinished.size,
-    lastFullAt: prior?.lastFullAt, draftFindings: resources.find(entry => entry.resourceKey === DRAFT_PICK_FEATURE)?.findings });
-  if (prior?.currentMessageId && (!input.repost || recovered || alreadyReposted) && input.cards.edit) {
+  const card = offSeason
+    ? buildOffSeasonCard({ seasonNumber: season.seasonNumber, unfinished: (input.db.prepare(`SELECT COUNT(*) n FROM league_jobs
+        WHERE guild_id=? AND type='season' AND dismissed_at IS NULL
+        AND status IN ('QUEUED','RETRYING','LOADING','VALIDATING','APPLYING','VERIFYING','RECONCILIATION_REQUIRED')`)
+        .get(input.guildId) as { n: number }).n })
+    : buildLeagueStatusSnapshot({ result, problems: issues.length, unfinished: unfinished.size,
+      lastFullAt: prior?.lastFullAt, draftFindings: resources.find(entry => entry.resourceKey === DRAFT_PICK_FEATURE)?.findings });
+  if (prior?.currentMessageId && (!input.repost || offSeason || recovered || alreadyReposted) && input.cards.edit) {
     await input.cards.edit(prior.currentMessageId, card, reference);
     recordLeaguePanelEdit(input.db, {
       guildId: input.guildId,
@@ -205,6 +214,7 @@ export async function refreshLeagueOpsPanel(
       at: input.now,
       card,
     });
+    if (offSeason && input.repost) noteLeaguePanelRepost(input.db, input.guildId, input.now);
     await cleanupResolvedAlerts();
     return prior.currentMessageId;
   }
@@ -227,6 +237,10 @@ async function checkLeagueAudit(input: Input): Promise<{ status: 'clean' | 'dirt
   let issues: string[];
   let result: 'clean' | 'dirty' | 'error';
   let source: 'Discord' | 'Google Sheets' = 'Discord';
+  // Off-season: nothing is saved and no passed check is recorded.
+  const offSeason = () => isLeagueOffSeason(input.db, input.guildId);
+  const skipped = { status: 'clean' as const, issues: [] };
+  if (offSeason()) return skipped;
   try {
     const members = await input.members.getMembers({ observation: input.allowObservedMembers === true });
     source = 'Google Sheets';
@@ -234,6 +248,7 @@ async function checkLeagueAudit(input: Input): Promise<{ status: 'clean' | 'dirt
     const diagnostics = auditLeagueRoster(loaded.snapshot);
     issues = humanizeLeagueAuditIssues(loaded.snapshot, diagnostics);
     result = issues.length ? 'dirty' : 'clean';
+    if (offSeason()) return skipped;
     replaceFullLeagueFindings(input.db, input.guildId, loaded.snapshot, diagnostics,
       diagnostics.map((diagnostic) => humanizeLeagueAuditIssues(loaded.snapshot, [diagnostic])[0]!), input.now);
     if (input.sheets.checkDraftPickHealth) {
@@ -243,6 +258,7 @@ async function checkLeagueAudit(input: Input): Promise<{ status: 'clean' | 'dirt
     dismissResolvedRepairReviews(input.db, input.guildId, issues);
   } catch (error) {
     console.error('League roster audit could not read every source:', error);
+    if (offSeason()) return skipped;
     const status = error && typeof error === 'object' && 'status' in error ? error.status : undefined;
     issues =
       error instanceof LeagueMemberGatewayThrottleError || error instanceof LeagueMemberSnapshotUnavailableError
@@ -299,7 +315,7 @@ async function runLeagueAuditOnce(
 ): Promise<{ status: 'clean' | 'dirty' | 'error'; issues: string[]; cardId?: string }> {
   if (!input.deferPresentation) {
     const recovered = await recoverPendingLeagueAudit(input);
-    if (recovered && !input.freshAfterRecovery) {
+    if (recovered && !input.freshAfterRecovery && !isLeagueOffSeason(input.db, input.guildId)) {
       const state = getLeagueAuditState(input.db, input.guildId)!;
       return { status: state.result, issues: state.findings, cardId: state.currentMessageId ?? undefined };
     }

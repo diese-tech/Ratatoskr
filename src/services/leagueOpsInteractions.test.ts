@@ -28,6 +28,7 @@ test('legacy confirmations acknowledge quickly but remain read-only despite dupl
     dirty: async () => {},
     audit: async () => {},
     heartbeat: async () => {},
+    season: async () => {},
   };
   const worker = new LeagueJobWorker(db, 'g', handlers, async () => {});
   registerLeagueJobWorker(db, worker);
@@ -156,7 +157,7 @@ test('legacy recovery confirmations cannot bypass the private Fluxcord acknowled
   let executions = 0;
   const handler: LeagueJobHandler = async () => { executions++; };
   const worker = new LeagueJobWorker(db, 'g', { transaction: handler, repair: handler, targeted: handler, panel: handler,
-    dirty: handler, audit: handler, heartbeat: handler, 'account-replacement': handler }, async () => {});
+    dirty: handler, audit: handler, heartbeat: handler, season: handler, 'account-replacement': handler }, async () => {});
   registerLeagueJobWorker(db, worker);
   const fingerprint = 'a'.repeat(64);
   const approval = Buffer.from(fingerprint, 'hex').toString('base64url');

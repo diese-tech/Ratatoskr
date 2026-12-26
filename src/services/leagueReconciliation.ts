@@ -20,12 +20,14 @@ import { humanizeLeagueAuditIssues } from './leagueAuditPresentation.js';
 import { acquireLeagueTransaction } from './leagueOperationCoordinator.js';
 import type { LeagueJobWorker } from './leagueJobWorker.js';
 import { DRAFT_PICK_FEATURE } from './draftPickTracking.js';
+import { isLeagueOffSeason } from '../db/repositories/leagueSeasons.js';
 export function observeLeagueMember(
   db: Database.Database,
   worker: LeagueJobWorker,
   member: DiscordLeagueMember | null,
   discordId: string,
 ): boolean {
+  if (isLeagueOffSeason(db, worker.guildId)) return false;
   const cached = getVerifiedLeagueMember(db, worker.guildId, discordId);
   if (cached && memberMarker(member, cached.managedRoleIds) === memberMarker(cached.member, cached.managedRoleIds))
     return false;
@@ -47,6 +49,7 @@ export async function checkLeagueMember(input: {
 }): Promise<void> {
   const release = await acquireLeagueTransaction(input.operationScope, input.guildId);
   try {
+    if (isLeagueOffSeason(input.db, input.guildId)) return;
     const member = await input.members.getMember(input.discordId);
     const snapshot = await input.sheets.loadMember(input.discordId, member, input.freeAgentRoleId);
     const all = auditLeagueRoster(snapshot);
@@ -100,6 +103,10 @@ export async function checkLeagueMember(input: {
 export const DIRTY_RECHECK_MS = 120_000;
 export const PANEL_HEARTBEAT_MS = 3_600_000;
 export function scheduleDirtyLeagueCheck(db: Database.Database, worker: LeagueJobWorker): boolean {
+  if (isLeagueOffSeason(db, worker.guildId)) {
+    stopCleanLeagueRetries(db, worker.guildId);
+    return false;
+  }
   if (
     !listLeagueFindings(db, worker.guildId).some(entry => entry.resourceKey !== DRAFT_PICK_FEATURE) &&
     !listOpenLeagueReconciliationTickets(db, worker.guildId).length &&

@@ -161,7 +161,7 @@ test('/season exposes close with a preview-bound season number and optional conf
   const close = command.options?.find((option) => option.name === 'close');
   assert.equal(close?.type, ApplicationCommandOptionType.Subcommand);
   if (close?.type !== ApplicationCommandOptionType.Subcommand) throw new Error('close must be a subcommand');
-  assert.deepEqual(close.options?.map((option) => option.name), ['number', 'confirm']);
+  assert.deepEqual(close.options?.map((option) => option.name), ['number', 'confirm', 'checked']);
   assert.equal(close.options?.[0]?.type, ApplicationCommandOptionType.Integer);
   assert.equal(close.options?.[0]?.required, false);
   assert.equal(close.options?.[1]?.type, ApplicationCommandOptionType.Boolean);

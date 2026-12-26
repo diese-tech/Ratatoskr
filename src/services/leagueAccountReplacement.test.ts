@@ -19,7 +19,7 @@ function fixture(db = openDatabase(':memory:'), sources = accountReplacementSour
     enqueue: (payload, key) => worker.enqueue('account-replacement', payload, key) });
   const noOp: LeagueJobHandler = async () => {};
   const handlers: Record<LeagueJobType, LeagueJobHandler> = { transaction: noOp, repair: noOp, targeted: noOp,
-    panel: noOp, dirty: noOp, audit: noOp, heartbeat: noOp,
+    panel: noOp, dirty: noOp, audit: noOp, heartbeat: noOp, season: noOp,
     'account-replacement': (job, phase) => service.execute(job, phase) };
   worker = new LeagueJobWorker(db, 'g', handlers, (job) => service.recover(job));
   worker.stop();

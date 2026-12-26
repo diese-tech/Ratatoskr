@@ -13,6 +13,7 @@ import { handleSeasonCommand, seasonCommand } from './season.js';
 import { handleServerCommand, serverCommand } from './server.js';
 import { handleTransactionAutocomplete, handleTransactionCommand, transactionCommand } from './transaction.js';
 import { inhouseCommand, handleInhouseCommand } from './inhouse.js';
+import { replyIfOffSeason } from '../services/seasonPhase.js';
 
 export const commandData = [
   divisionCommand.toJSON(),
@@ -35,6 +36,7 @@ export async function handleInteraction(
   scoutSignupDependencies: ScoutSignupDependencies,
 ) {
   const db = storage.legacyDatabase;
+  if (await replyIfOffSeason(interaction, db)) return;
   const { handleReinstatementInteraction } = await import('../services/leagueReinstatementUi.js');
   if (await handleReinstatementInteraction(interaction, db, storage.operationScope)) return;
   const { handleLeagueOpsUi } = await import('../services/leagueOpsUi.js');
@@ -104,7 +106,7 @@ export async function handleInteraction(
   } else if (interaction.commandName === 'division') {
     await handleDivisionCommand(interaction, storage.divisions, storage.operationScope);
   } else if (interaction.commandName === 'season') {
-    await handleSeasonCommand(interaction, storage.seasons);
+    await handleSeasonCommand(interaction, storage.seasons, { db, operationScope: storage.operationScope });
   } else if (interaction.commandName === 'scout') {
     await handleScoutCommand(interaction, db, storage.scoutConfiguration, scoutSignupDependencies);
   } else if (interaction.commandName === 'server') {
