@@ -38,6 +38,10 @@ import { DiscordLeagueGateway } from './leagueDiscord.js';
 import { getValidatedStaffChannel } from './operationalErrors.js';
 import type { LeagueSheetsService } from './leagueSheets.js';
 import { registerLeagueRepairRecovery, reconcileLeagueRepairRecord } from './leagueRepairRecovery.js';
+import type { SeasonJobPayload } from '../domain/seasonPlans.js';
+import { isLeagueOffSeason } from '../db/repositories/leagueSeasons.js';
+import type { SeasonSheetsService } from './seasonSheets.js';
+import { runSeasonJob } from './seasonJobs.js';
 import { LeagueAccountReplacementService } from './leagueAccountReplacement.js';
 import { DRAFT_PICK_FEATURE, draftPickHealthFinding } from './draftPickTracking.js';
 import { replaceLeagueFindings } from '../db/repositories/leagueVerifiedState.js';
@@ -65,6 +69,7 @@ export function createLeagueOpsRuntime(input: {
   freeAgentRoleId: string;
   transactionsChannelId: string;
   discord?: DiscordLeagueGateway;
+  seasonSheets?: Pick<SeasonSheetsService, 'applyReset'>;
   cards?: LeagueAuditCardPort;
 }): { worker: LeagueJobWorker; accountReplacement: LeagueAccountReplacementService; stop(): void } {
   const { db, operationScope, guild, sheets, freeAgentRoleId } = input;
@@ -76,14 +81,18 @@ export function createLeagueOpsRuntime(input: {
   let worker: LeagueJobWorker;
   const refresh = () => {
     const observed = sheets.lastDraftPickHealth;
-    if (observed) replaceLeagueFindings(db, guildId, DRAFT_PICK_FEATURE,
+    if (observed && !isLeagueOffSeason(db, guildId)) replaceLeagueFindings(db, guildId, DRAFT_PICK_FEATURE,
       [draftPickHealthFinding(observed.health, observed.checkedAt)], observed.checkedAt);
     worker.enqueue('panel', {}, 'panel', 500);
     scheduleDirtyLeagueCheck(db, worker);
   };
-  const authorize = async (actorUserId: string) => {
+  const requireSeason = () => {
+    if (isLeagueOffSeason(db, guildId)) throw new LeagueJobBlockedError('BLOCKED_REVIEW',
+      'It is the off-season, so rosters are not connected. No changes were made.');
+  };
+  const authorize = async (actorUserId: string, policy: 'OPERATIONS' | 'ADMIN' = 'OPERATIONS') => {
     const member = await guild.members.fetch({ user: actorUserId, force: true });
-    if (!hasAccess(member, 'OPERATIONS'))
+    if (!hasAccess(member, policy))
       throw new LeagueJobBlockedError(
         'BLOCKED_REVIEW',
         'The approving administrator no longer has access. Ask a league administrator to review this operation.',
@@ -136,8 +145,16 @@ export function createLeagueOpsRuntime(input: {
     db,
     guildId,
     {
+      season: async (job) => {
+        const payload = job.payload as SeasonJobPayload;
+        try {
+          return await runSeasonJob({ db, operationScope, guildId, payload, sheets: input.seasonSheets, discord, lastAttempt: job.attemptCount >= 5,
+            authorize: () => authorize(payload.actorUserId, 'ADMIN') });
+        } finally { worker.enqueue('panel', {}, 'panel', 500); }
+      },
       'account-replacement': async (job, phase) => {
         try {
+          requireSeason();
           const result = await accountReplacement.execute(job, phase);
           // Presentation/finding refresh does not change the durable replacement result.
           worker.enqueue('audit', { trigger: 'scheduled' }, `replacement-audit:${job.reference}`);
@@ -147,6 +164,7 @@ export function createLeagueOpsRuntime(input: {
       transaction: async (job, phase) => {
         const intent = job.payload as LeagueTransactionIntent;
         try {
+          requireSeason();
           await authorize(intent.actorUserId);
           const result = await executeLeagueTransaction({
             db,
@@ -216,6 +234,7 @@ export function createLeagueOpsRuntime(input: {
       repair: async (job, phase) => {
         const intent = job.payload as LeagueRepairIntent;
         try {
+          requireSeason();
           await authorize(intent.actorUserId);
           phase('VALIDATING');
           if (intent.reconcileReference) {
@@ -256,10 +275,12 @@ export function createLeagueOpsRuntime(input: {
         }
       },
       targeted: async (job) => {
+        if (isLeagueOffSeason(db, guildId)) return;
         await targeted((job.payload as { discordId: string }).discordId);
       },
       panel: async () => refreshLeagueOpsPanel({ db, guildId, cards, now: new Date() }),
       dirty: async () => {
+        if (isLeagueOffSeason(db, guildId)) return;
         const findings = listLeagueFindings(db, guildId).filter(entry => entry.resourceKey !== DRAFT_PICK_FEATURE);
         const required = listActionableLeagueJobs(db, guildId).filter(
           (job) => job.status === 'RECONCILIATION_REQUIRED',
@@ -308,10 +329,12 @@ export function createLeagueOpsRuntime(input: {
         // Release the running key before scheduling the next 2-minute pass.
         scheduleDirtyLeagueCheck(db, worker);
       },
-      audit: async (job) => audit((job.payload as { trigger: 'startup' | 'scheduled' }).trigger),
+      audit: async (job) => isLeagueOffSeason(db, guildId) ? refresh() : audit((job.payload as { trigger: 'startup' | 'scheduled' }).trigger),
       heartbeat: async (job) => refreshLeagueOpsPanel({ db, guildId, cards, now: new Date(), repost: true, repostQueuedAt: job.createdAt }),
     },
     async (job) => {
+      // Season steps re-check every approved cell and role, so an accepted one resumes safely (ADR 0004).
+      if (job.type === 'season') { transitionLeagueJob(db, job.reference, 'QUEUED'); return; }
       if (job.type === 'account-replacement') { await accountReplacement.recover(job); return; }
       const transaction = getLeagueTransaction(db, job.reference);
       const repair = getLeagueAuditRepair(db, job.reference);

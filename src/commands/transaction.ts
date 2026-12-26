@@ -11,6 +11,7 @@ import {
   type ChatInputCommandInteraction,
   type GuildMember,
 } from 'discord.js';
+import { connectedSheetsConfig } from '../db/repositories/leagueSeasons.js';
 import type Database from 'better-sqlite3';
 import {
   isLayeredDivision,
@@ -216,7 +217,7 @@ export async function handleTransactionAutocomplete(interaction: AutocompleteInt
       return;
     }
     const { gateway, config } = createGoogleLeagueSheetsGateway();
-    const sheets = new LeagueSheetsService(gateway, config);
+    const sheets = new LeagueSheetsService(gateway, db ? connectedSheetsConfig(db, interaction.guild.id, config) : config);
     const choices = interaction.options.getSubcommand() === 'reinstate'
       ? historicalPlayerChoices(db ? historicalPlayerIndex(db, interaction.guild.id, await sheets.listHistoricalNames()) : await sheets.listHistoricalNames(), interaction.options.getFocused()).slice(0, 25)
       : buildRosterPlayerAutocompleteChoices(
@@ -267,7 +268,7 @@ export async function handleTransactionCommand(
   }
   const transactionEnvironment = loadLeagueOperationsConfig();
   const { gateway, config } = createGoogleLeagueSheetsGateway();
-  const sheets = new LeagueSheetsService(gateway, config);
+  const sheets = new LeagueSheetsService(gateway, connectedSheetsConfig(db, guildId, config));
   const discord = new DiscordLeagueGateway(interaction.guild, transactionEnvironment.transactionsChannelId);
   const buildPlan = (snapshot: LeagueSnapshot) => buildLeagueIntentPlan(previewIntent,snapshot);
 

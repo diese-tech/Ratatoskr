@@ -26,6 +26,7 @@ function nonceFor(reference: string): string {
 }
 
 export function leagueStatusCardColor(description: string, title?: string): number {
+  if (title === 'League Status · Off-season') return 0x6B7280;
   if (title?.startsWith('League Status · ')) return title === 'League Status · All clear' ? 0x358653 : 0xC43C35;
   // Pending saved cards may still contain the previous wording after deploy.
   return /^(All clear — no roster problems\.|Rosters: No problems found\.|(?:Roster )?[Ss]tatus: Healthy)/.test(description) ? 0x358653 : 0xC43C35;

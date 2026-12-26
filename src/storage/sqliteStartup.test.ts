@@ -127,7 +127,7 @@ test('read-only inspection leaves an older database untouched; production migrat
   const storage = openApplicationStorage({ environment: { NODE_ENV: 'production', DATABASE_PATH: path } });
   try {
     const migrated = storage.legacyDatabase;
-    assert.equal((migrated.prepare('SELECT max(id) AS id FROM schema_migrations').get() as { id: number }).id, 37);
+    assert.equal((migrated.prepare('SELECT max(id) AS id FROM schema_migrations').get() as { id: number }).id, 38);
     assert.deepEqual(migrated.prepare('SELECT * FROM league_jobs WHERE reference=?').get(job.reference), beforeJob);
     assert.deepEqual(migrated.prepare('SELECT * FROM league_job_approvals').all(), beforeApprovals);
     assert.equal((migrated.prepare("SELECT status FROM league_transactions WHERE reference='retained-transaction'").get() as { status: string }).status, 'reconciliation_required');

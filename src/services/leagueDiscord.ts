@@ -119,6 +119,39 @@ export class DiscordLeagueGateway implements LeagueDiscordPort {
     }
   }
 
+  async assertSeasonRoleOwnership(roleIds: string[]): Promise<void> {
+    // A role already deleted in Discord has nothing to remove, so it must not block the season close.
+    const roles = await this.guild.roles.fetch();
+    const existing = roleIds.filter((id) => roles.has(id));
+    await this.assertAccountReplacementRoleOwnership([{ discordId: '', before: [], after: [], add: [], remove: [], managedRoleIds: existing }]);
+  }
+
+  /** Removes only; never adds. Call assertSeasonRoleOwnership first. */
+  async removeSeasonRoles(discordId: string, roleIds: string[]): Promise<'removed' | 'already-clear' | 'left-server'> {
+    const code = (error: unknown) => error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+    try {
+      const member = await fetchFreshMember(this.guild, discordId);
+      const held = roleIds.filter((id) => member.roles.cache.has(id));
+      if (member.user.bot || !held.length) return 'already-clear';
+      const deleted = new Set<string>();
+      // Singular removals only: see reconcileAccountReplacementRoles.
+      for (const roleId of held) {
+        try { await member.roles.remove(roleId, 'Ratatoskr approved season close'); }
+        catch (error) {
+          if (code(error) !== RESTJSONErrorCodes.UnknownRole) throw error;
+          deleted.add(roleId);
+        }
+      }
+      const verified = await fetchFreshMember(this.guild, discordId);
+      if (held.some((id) => !deleted.has(id) && verified.roles.cache.has(id)))
+        throw new Error(`Discord member ${discordId} still has season roles after removal.`);
+      return 'removed';
+    } catch (error) {
+      if (code(error) === RESTJSONErrorCodes.UnknownMember) return 'left-server';
+      throw error;
+    }
+  }
+
   async reconcileAccountReplacementRoles(change: AccountReplacementRoleChange): Promise<void> {
     await this.assertAccountReplacementRoleOwnership([change]);
     const member = await fetchFreshMember(this.guild, change.discordId);

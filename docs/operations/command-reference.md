@@ -28,9 +28,25 @@ The number is required and must be at least 1. The optional name replaces `YSL S
 
 Leave the number out to check the active season. This command does not fix or change anything.
 
-`/season close [number:<number>] [confirm:true]` — Preview or close the active season — Admin.
+`/season close number:<number> [confirm:true]` — Preview, then archive a season and start the off-season — Admin.
 
-Run once without confirmation. Then run the exact command Rat provides, including the season number and `confirm:true`. Closing the season cannot be undone. Its Discord category and channels stay unchanged.
+Run once without `confirm:true` to see the preview. Then run the same command with `confirm:true`. An accidental close can be undone with `/season start`, as described below. The season's Discord category and channels stay unchanged.
+
+Archives the season record and disconnects Rat from the rosters. Roster checks stop, roster problems from that season are cleared from League Status, and `/transaction` and League tools are paused. Stopped actions that never changed anything are closed. Rat refuses to close while a player change is unfinished or may be partly done. For an interrupted player change Rat cannot finish, `checked:true` records that you checked the roles and sheets by hand. No sheet or role is changed. See the [season turnover guide](season-turnover.md).
+
+`/season clear-rosters confirm:true` — Archive and empty the Admin rosters — Admin.
+
+Preview first. Copies Current Rosters to a tab such as `S1 Rosters`, adds the season to its players in the Seasons column of Player Name History, then empties Current Rosters and sets Captain, Player and Free Agent to Inactive. Name history, transaction history and self-drop suspensions stay. The public roster sheet is never changed.
+
+`/season remove-roles free_agents:<true|false> confirm:true` — Remove team and division roles — Admin.
+
+Preview first. Removes every team and division role, including Niflheim. The Free Agent role is removed only with `free_agents:true`. No other role is touched. A full league takes several minutes.
+
+`/season start number:<number> public_sheet:<link> confirm:true` — Start the new season — Admin.
+
+Preview first. Checks the new sheets against Discord and lists problems and suspended players on a roster. Confirming reconnects roster checks and player changes; it can start with problems listed. A new season cannot reuse the last season's public sheet. Running it with the season just closed and its old sheet undoes an accidental close, but only if `clear-rosters` has not been run.
+
+`/season status` also shows whether the off-season is on, and whether the Admin roster reset and role removal are done. Staff should check it before sending a season command again.
 
 ## Divisions
 
@@ -125,10 +141,13 @@ Use **Open league tools** on the latest **League Status** message in staff-ops. 
 `/server bootstrap plan` — Preview standard roles/channels — Admin or Discord Administrator
 `/server bootstrap apply` — Set up or repair roles/channels — Admin or Discord Administrator
 `/season create number:<number>` — Start a new season — Admin
-`/season status` — Check the active season — Admin
-`/season close` — Preview closing the active season — Admin
+`/season status` — Check the active season and off-season steps — Admin
+`/season close number:<number>` — Preview closing a season — Admin
+`/season clear-rosters` — Preview clearing Admin rosters — Admin
+`/season remove-roles free_agents:<true|false>` — Preview removing team roles — Admin
+`/season start number:<number> public_sheet:<link>` — Preview starting the new season — Admin
 `/scout config` — Choose Scout staff, channel, time zone and emojis — Admin
-After reviewing `/season close`, run the exact command Rat gives you with the season number and `confirm:true`.
+Each season command previews first. Run the same command with `confirm:true` to approve it. See the [season turnover guide](season-turnover.md).
 
 **Divisions**
 `/division add name:<division>` — Set up or repair a division — Admin

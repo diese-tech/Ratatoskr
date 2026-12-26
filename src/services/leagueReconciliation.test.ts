@@ -44,6 +44,7 @@ const handlers: Record<LeagueJobType, LeagueJobHandler> = {
   dirty: noWork,
   audit: noWork,
   heartbeat: noWork,
+  season: noWork,
   'account-replacement': noWork,
 };
 function setup() {

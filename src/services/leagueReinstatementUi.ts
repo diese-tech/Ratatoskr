@@ -1,6 +1,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, EmbedBuilder, MessageFlags,
   type Interaction, type ChatInputCommandInteraction } from 'discord.js';
 import type Database from 'better-sqlite3';
+import { connectedSheetsConfig } from '../db/repositories/leagueSeasons.js';
 import { hasAccess } from './authorization.js';
 import { loadLeagueOperationsConfig } from '../config/league-operations.js';
 import { createGoogleLeagueSheetsGateway, LeagueSheetsService } from './leagueSheets.js';
@@ -63,7 +64,7 @@ function serviceFor(interaction: { guild: NonNullable<ChatInputCommandInteractio
   const environment = loadLeagueOperationsConfig();
   const { gateway, config } = createGoogleLeagueSheetsGateway();
   const guild = interaction.guild;
-  return new LeagueReinstatementService({ db, guildId: guild.id, sheets: new LeagueSheetsService(gateway, config),
+  return new LeagueReinstatementService({ db, guildId: guild.id, sheets: new LeagueSheetsService(gateway, connectedSheetsConfig(db, guild.id, config)),
     discord: new DiscordLeagueGateway(guild, environment.transactionsChannelId), freeAgentRoleId: environment.freeAgentRoleId,
     authorize: async actor => {
       const member = await guild.members.fetch({ user: actor, force: true });

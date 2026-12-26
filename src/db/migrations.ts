@@ -981,4 +981,29 @@ export const migrations: Migration[] = [
       );
     `,
   },
+  {
+    id: 38,
+    name: 'league_off_season',
+    sql: `
+      -- No row means the league has never been closed through Rat: rosters are connected.
+      CREATE TABLE league_season_state (
+        guild_id TEXT PRIMARY KEY,
+        phase TEXT NOT NULL CHECK (phase IN ('active', 'off-season')),
+        season_number INTEGER NOT NULL,
+        public_spreadsheet_id TEXT NOT NULL,
+        started_at TEXT,
+        changed_by TEXT NOT NULL,
+        changed_at TEXT NOT NULL
+      );
+      CREATE TABLE league_season_previews (
+        guild_id TEXT NOT NULL,
+        actor_user_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('clear-rosters', 'remove-roles', 'start')),
+        approval_reference TEXT NOT NULL,
+        plan_json TEXT NOT NULL CHECK (json_valid(plan_json)),
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (guild_id, actor_user_id, kind)
+      );
+    `,
+  },
 ];

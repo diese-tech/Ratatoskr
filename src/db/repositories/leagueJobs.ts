@@ -12,14 +12,15 @@ export type LeagueJobStatus =
   | 'RETRYING'
   | 'RECONCILIATION_REQUIRED'
   | 'FAILED';
-export type LeagueJobType = 'transaction' | 'repair' | 'account-replacement' | 'targeted' | 'panel' | 'dirty' | 'audit' | 'heartbeat';
+export type LeagueJobType = 'transaction' | 'repair' | 'account-replacement' | 'targeted' | 'panel' | 'dirty' | 'audit' | 'heartbeat' | 'season';
 export function isLeagueMutationJob(type: LeagueJobType): boolean {
-  return type === 'transaction' || type === 'repair' || type === 'account-replacement';
+  return type === 'transaction' || type === 'repair' || type === 'account-replacement' || type === 'season';
 }
 export const leagueJobPriority: Record<LeagueJobType, number> = {
   transaction: 1,
   repair: 1,
   'account-replacement': 1,
+  season: 1,
   targeted: 2,
   panel: 3,
   dirty: 4,
@@ -242,7 +243,7 @@ export function listActionableLeagueJobs(db: Database.Database, guildId: string)
 // Background work can be scheduled again after completion; mutation keys are never recycled.
 export function releaseBackgroundDedupe(db: Database.Database, reference: string): void {
   db.prepare(
-    `UPDATE league_jobs SET dedupe_key=reference WHERE reference=? AND type NOT IN ('transaction','repair','account-replacement')`,
+    `UPDATE league_jobs SET dedupe_key=reference WHERE reference=? AND type NOT IN ('transaction','repair','account-replacement','season')`,
   ).run(reference);
 }
 

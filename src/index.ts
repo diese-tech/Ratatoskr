@@ -24,6 +24,8 @@ import { refreshScoutStatusCardSafely, type ScoutCardDependencies } from './serv
 import type { ScoutSignupDependencies } from './services/scoutSignups.js';
 import { loadLeagueOperationsConfig } from './config/league-operations.js';
 import { createGoogleLeagueSheetsGateway, LeagueSheetsService } from './services/leagueSheets.js';
+import { SeasonSheetsService } from './services/seasonSheets.js';
+import { connectedSheetsConfig } from './db/repositories/leagueSeasons.js';
 import { DiscordLeagueGateway } from './services/leagueDiscord.js';
 import { reconcilePendingLeagueTransactions } from './services/leagueTransactions.js';
 import { runIsolatedStartupRecovery } from './services/startupRecovery.js';
@@ -121,7 +123,8 @@ client.once('clientReady', async () => {
   await registerGuildCommands(client, env.DISCORD_GUILD_ID);
   console.log('Guild slash commands registered.');
   const leagueGuild = await client.guilds.fetch(env.DISCORD_GUILD_ID);
-  const leagueSheets = new LeagueSheetsService(leagueSheetsConnection.gateway, leagueSheetsConnection.config);
+  const leagueSheets = new LeagueSheetsService(leagueSheetsConnection.gateway,
+    connectedSheetsConfig(db, leagueGuild.id, leagueSheetsConnection.config));
   const leagueDiscord = new DiscordLeagueGateway(leagueGuild, leagueConfig.transactionsChannelId, {},
     () => getValidatedStaffChannel(client, db, leagueGuild.id));
   const leagueRecovered = await runIsolatedStartupRecovery(
@@ -155,7 +158,9 @@ client.once('clientReady', async () => {
   console.log(leagueRecovered
     ? 'Pending league transaction notices reconciled.'
     : 'League transaction recovery failed; continuing existing Scout startup.');
-  const runtime = createLeagueOpsRuntime({db,operationScope:storage.operationScope,client,guild:leagueGuild,sheets:leagueSheets,freeAgentRoleId:leagueConfig.freeAgentRoleId,transactionsChannelId:leagueConfig.transactionsChannelId});
+  const runtime = createLeagueOpsRuntime({db,operationScope:storage.operationScope,client,guild:leagueGuild,sheets:leagueSheets,
+    seasonSheets:new SeasonSheetsService(leagueSheetsConnection.gateway,leagueSheetsConnection.config.adminSpreadsheetId),
+    freeAgentRoleId:leagueConfig.freeAgentRoleId,transactionsChannelId:leagueConfig.transactionsChannelId});
   const { registerLeagueOpsUi } = await import('./services/leagueOpsUi.js');
   let stopLeagueOpsUi = () => {};
   try {

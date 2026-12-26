@@ -25,6 +25,11 @@ Drop, self-drop, and departure accept an optional **replacement** selected from 
 
 The original nickname, including a missing/null nickname, is restored only after a proven pre-write Sheets failure and an exact current-state check. Uncertain nickname/Sheets writes or failed post-write verification require reconciliation; startup never replays the rename. Old previews whose plan changes must be refreshed and explicitly confirmed again. This grants no broad native Discord permissions to Valkyrie.
 
+## Season turnover
+
+- Roster transactions are paused while the season is closed. `/season close` refuses while a transaction is unfinished or may be partly done. Use `/season start` after the new sheets are checked.
+- Staff steps for closing a season, clearing the Admin rosters, removing team roles and starting the next season are in the [season turnover guide](season-turnover.md). Transaction replay rules are unchanged.
+
 ## Top-4 draft picks
 
 League rules protect each captain's first four draft picks (rounds 1–4; the `Cap:` line is not a pick). Moves of those players are marked so staff can review trades for competitive balance.

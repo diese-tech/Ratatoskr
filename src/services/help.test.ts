@@ -73,3 +73,16 @@ test('admin help explains the previewed season close lifecycle and preserved Dis
   assert.match(close.description, /archive/i);
   assert.match(close.description, /channels.*unchanged|does not change.*channels/i);
 });
+
+test('season turnover help documents the off-season commands with confirm:true', () => {
+  const turnover = HELP_SECTIONS.find((section) => section.title.includes('Season Turnover'));
+  assert.ok(turnover);
+  for (const prefix of ['/season clear-rosters', '/season remove-roles', '/season start']) {
+    const entry = turnover.entries.find((item) => item.usage.startsWith(prefix));
+    assert.ok(entry, `${prefix} should be documented`);
+    assert.match(entry.usage, /confirm:true/);
+    assert.match(entry.description, /preview/i);
+  }
+  const remove = turnover.entries.find((item) => item.usage.startsWith('/season remove-roles'));
+  assert.match(remove?.description ?? '', /free_agents:true/);
+});

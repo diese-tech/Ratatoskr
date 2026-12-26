@@ -86,6 +86,26 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
     ],
   },
   {
+    title: '🧊 Season Turnover Commands',
+    entries: [
+      {
+        usage: '/season clear-rosters confirm:true',
+        description:
+          'Admin: run once to preview. Copies Current Rosters to a season tab, marks each player with the season, then empties Current Rosters. Name history and transactions stay. The public roster sheet is not changed.',
+      },
+      {
+        usage: '/season remove-roles free_agents:<true|false> confirm:true',
+        description:
+          'Admin: run once to preview. Removes every team and division role, including Niflheim. Free Agent is removed only with free_agents:true. Takes several minutes for a full league.',
+      },
+      {
+        usage: '/season start number:<n> public_sheet:<link> confirm:true',
+        description:
+          'Admin: run once to preview. Checks the new sheets against Discord and lists problems. Confirming turns roster checks and player changes back on. The new season needs a new public sheet.',
+      },
+    ],
+  },
+  {
     title: '🛡️ Admin Setup Commands',
     entries: [
       {
@@ -99,9 +119,9 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
           'Checks the active or selected season category and channels without changing, creating, or repairing anything.',
       },
       {
-        usage: '/season close [number:<n>] [confirm:true]',
+        usage: '/season close number:<n> [confirm:true]',
         description:
-          'Previews the active season. Re-run with the season number and confirm:true to archive it. Discord channels stay unchanged.',
+          'Previews the season. Re-run with the season number and confirm:true to archive it and pause roster checks. Discord channels stay unchanged.',
       },
       {
         usage: '/scout config [operations_channel:<#scout-ops>] [timezone:<time zone>] [bind_emoji:true]',

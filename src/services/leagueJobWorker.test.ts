@@ -23,6 +23,7 @@ function handlers(handler: LeagueJobHandler): Record<LeagueJobType, LeagueJobHan
     dirty: handler,
     audit: handler,
     heartbeat: handler,
+    season: handler,
   };
 }
 const now = new Date('2026-10-05T12:00:00Z');

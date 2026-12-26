@@ -11,6 +11,7 @@ import {
 } from '../db/index.js';
 import { SeasonAlreadyActiveError, type SeasonWorkspaceStore } from '../storage/index.js';
 import { requireAccess } from '../services/authorization.js';
+import { handleSeasonTurnover, seasonTurnoverStatus, type SeasonTurnoverDeps } from './seasonTurnover.js';
 import { STAFF_ROLES } from '../services/divisions.js';
 import { classifyMatch, resolveChannelPermissionOverwrites, type CandidateResource } from '../services/serverBootstrap.js';
 import { evaluateSeasonCreateEligibility, seasonChannelLogicalKey, SEASON_CHANNELS } from '../services/seasonBootstrap.js';
@@ -81,10 +82,37 @@ export const seasonCommand = new SlashCommandBuilder()
       )
       .addBooleanOption((option) =>
         option.setName('confirm').setDescription('Choose true to archive the active season.').setRequired(false),
+      )
+      .addBooleanOption((option) =>
+        option.setName('checked').setDescription('Only if Rat asks: you checked the interrupted player changes by hand.').setRequired(false),
       ),
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName('clear-rosters')
+      .setDescription('Off-season: save a copy of Current Rosters, tag its players, then clear it.')
+      .addBooleanOption((option) => option.setName('confirm').setDescription('Choose true after reading the preview.')),
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName('remove-roles')
+      .setDescription('Off-season: remove every team and division role from members.')
+      .addBooleanOption((option) =>
+        option.setName('free_agents').setDescription('Choose true to remove the Free Agent role too.').setRequired(true))
+      .addBooleanOption((option) => option.setName('confirm').setDescription('Choose true after reading the preview.')),
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName('start')
+      .setDescription('Check the new season sheets, then reconnect rosters and player changes.')
+      .addIntegerOption((option) => option.setName('number').setDescription('New season number, such as 2.').setRequired(true).setMinValue(1))
+      .addStringOption((option) => option.setName('public_sheet').setDescription('Link to the new public roster sheet.').setRequired(true).setMaxLength(300))
+      .addBooleanOption((option) => option.setName('confirm').setDescription('Choose true after reading the preview.')),
   );
 
-export async function handleSeasonCommand(interaction: ChatInputCommandInteraction, storage: SeasonWorkspaceStore) {
+export async function handleSeasonCommand(
+  interaction: ChatInputCommandInteraction, storage: SeasonWorkspaceStore, turnover?: SeasonTurnoverDeps,
+) {
   if (!interaction.guild) {
     await interaction.reply({ content: 'This command can only be used in the YSL server.', flags: MessageFlags.Ephemeral });
     return;
@@ -95,7 +123,12 @@ export async function handleSeasonCommand(interaction: ChatInputCommandInteracti
 
   const guild = interaction.guild;
   const subcommand = interaction.options.getSubcommand();
+  if (turnover && ['close', 'clear-rosters', 'remove-roles', 'start'].includes(subcommand)) {
+    await handleSeasonTurnover(interaction, turnover);
+    return;
+  }
   if (subcommand === 'status') {
+    const leagueLines = turnover ? seasonTurnoverStatus(turnover.db, guild.id) : [];
     const requestedNumber = interaction.options.getInteger('number');
     const season = requestedNumber === null
       ? await storage.getActiveSeason(guild.id)
@@ -103,9 +136,9 @@ export async function handleSeasonCommand(interaction: ChatInputCommandInteracti
 
     if (!season) {
       await interaction.reply({
-        content: requestedNumber === null
+        content: [requestedNumber === null
           ? 'No season is currently active.'
-          : `Season ${requestedNumber} does not exist.`,
+          : `Season ${requestedNumber} does not exist.`, ...leagueLines].join('\n'),
         flags: MessageFlags.Ephemeral,
       });
       return;
@@ -129,6 +162,7 @@ export async function handleSeasonCommand(interaction: ChatInputCommandInteracti
         `Category: ${seasonResourceLabel(seasonCategoryState(guild, season))}`,
         'Channels:',
         ...channelStates,
+        ...leagueLines,
       ].join('\n'),
     });
     return;
