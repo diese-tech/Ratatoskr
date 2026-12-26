@@ -20,7 +20,8 @@ export function buildSeasonRolePlan(input: {
 
 export type SeasonRolePort = {
   assertSeasonRoleOwnership(roleIds: string[]): Promise<void>;
-  removeSeasonRoles(discordId: string, roleIds: string[]): Promise<'removed' | 'already-clear' | 'left-server'>;
+  /** Calls beforeWrite after its fresh member check and before removing anything. */
+  removeSeasonRoles(discordId: string, roleIds: string[], beforeWrite: () => Promise<void>): Promise<'removed' | 'already-clear' | 'left-server'>;
 };
 
 /** Safe to run again from the start: members already clear cost one read and no write. */
@@ -31,17 +32,26 @@ export async function runSeasonRoleRemoval(input: {
   const { plan, discord, authorize, onProgress } = input;
   await authorize();
   await discord.assertSeasonRoleOwnership(plan.roleIds);
-  await authorize(); // again after the role check, right before the first write (AGENTS.md)
+  // Access is checked again after the first member read, right before the first write (AGENTS.md).
+  let authorized = false;
+  let denied: { error: unknown } | undefined;
+  const beforeWrite = async () => {
+    if (authorized) return;
+    try { await authorize(); }
+    catch (error) { denied = { error }; throw error; }
+    authorized = true;
+  };
   const result = { removed: 0, alreadyClear: 0, leftServer: 0, failed: [] as Array<{ discordId: string; displayName: string }> };
   const total = plan.members.length;
   let failuresInRow = 0;
   for (const [index, { discordId, displayName, roleIds }] of plan.members.entries()) {
     try {
       // Only roles this approval lists, whatever the saved member entry says.
-      const outcome = await discord.removeSeasonRoles(discordId, roleIds.filter((id) => plan.roleIds.includes(id)));
+      const outcome = await discord.removeSeasonRoles(discordId, roleIds.filter((id) => plan.roleIds.includes(id)), beforeWrite);
       result[outcome === 'removed' ? 'removed' : outcome === 'already-clear' ? 'alreadyClear' : 'leftServer'] += 1;
       failuresInRow = 0;
     } catch (error) {
+      if (denied) throw denied.error; // not a problem with this member
       console.error(`Season role removal failed for Discord member ${discordId}:`, error);
       result.failed.push({ discordId, displayName });
       if (++failuresInRow >= 5) throw error;

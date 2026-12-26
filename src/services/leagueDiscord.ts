@@ -127,12 +127,13 @@ export class DiscordLeagueGateway implements LeagueDiscordPort {
   }
 
   /** Removes only; never adds. Call assertSeasonRoleOwnership first. */
-  async removeSeasonRoles(discordId: string, roleIds: string[]): Promise<'removed' | 'already-clear' | 'left-server'> {
+  async removeSeasonRoles(discordId: string, roleIds: string[], beforeWrite: () => Promise<void>): Promise<'removed' | 'already-clear' | 'left-server'> {
     const code = (error: unknown) => error && typeof error === 'object' && 'code' in error ? error.code : undefined;
     try {
       const member = await fetchFreshMember(this.guild, discordId);
       const held = roleIds.filter((id) => member.roles.cache.has(id));
       if (member.user.bot || !held.length) return 'already-clear';
+      await beforeWrite();
       const deleted = new Set<string>();
       // Singular removals only: see reconcileAccountReplacementRoles.
       for (const roleId of held) {

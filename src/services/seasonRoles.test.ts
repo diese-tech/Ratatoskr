@@ -136,3 +136,12 @@ test('a removal that does not take effect is a failure', async () => {
   const result = await run(state.discord, plan([person('a', ['team-a'])]));
   assert.equal(result.failed.length, 1);
 });
+
+test('access lost during the first member read stops the whole step before any role is removed', async () => {
+  const members = everyone(8);
+  const state = fake(rolesOf(members));
+  let checks = 0;
+  await assert.rejects(() => run(state.discord, plan(members), async () => { if (++checks === 2) throw Error('access lost'); }), /access lost/);
+  assert.equal(checks, 2);
+  assert.deepEqual(state.writes, []);
+});

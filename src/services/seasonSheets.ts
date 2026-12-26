@@ -1,5 +1,5 @@
 import { LeagueMutationValidationError } from '../domain/leagueOperations.js';
-import { buildSeasonResetPlan } from '../domain/seasonReset.js';
+import { ACTIVE_STATUSES, buildSeasonResetPlan, CURRENT_NAME_STATUS } from '../domain/seasonReset.js';
 import { SEASON_TAG_COLUMN, type SeasonCell, type SeasonResetPlan } from '../domain/seasonPlans.js';
 import {
   LeagueSheetDriftError,
@@ -94,7 +94,7 @@ export class SeasonSheetsService {
       const seasonsChange = planned.seasonsBefore !== planned.seasonsAfter;
       const statusDone = status === JSON.stringify(planned.statusAfter);
       const seasonsDone = seasons === planned.seasonsAfter;
-      if (text(row[0]) !== planned.discordId
+      if (text(row[0]) !== planned.discordId || text(row[3]) !== CURRENT_NAME_STATUS
         || (!statusDone && status !== JSON.stringify(planned.statusBefore))
         || (!seasonsDone && seasons !== planned.seasonsBefore)) {
         problems.push(`Player Name History row ${planned.sheetRow} changed.`);
@@ -103,6 +103,15 @@ export class SeasonSheetsService {
       if (!statusDone) updates.push({ range: range(NAMES_TAB, `F${planned.sheetRow}:G${planned.sheetRow}`), values: [planned.statusAfter] });
       if (!seasonsDone) updates.push({ range: range(NAMES_TAB, `L${planned.sheetRow}`), values: [[planned.seasonsAfter]] });
     }
+
+    const reviewedRows = new Map([...plan.nameRows, ...plan.otherCurrentRows].map((row) => [row.sheetRow, row.discordId]));
+    const changing = new Set(plan.nameRows.map((row) => row.sheetRow));
+    names.forEach((row, index) => {
+      const sheetRow = index + 5;
+      if (index === 0 || text(row[3]) !== CURRENT_NAME_STATUS || changing.has(sheetRow)) return;
+      if (reviewedRows.get(sheetRow) !== text(row[0]) || ACTIVE_STATUSES.has(text(row[6])))
+        problems.push(`Player Name History row ${sheetRow} was added or changed.`);
+    });
 
     if (archived) {
       if (!copyMatches(plan, archive ?? []))

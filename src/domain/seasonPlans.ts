@@ -17,6 +17,8 @@ export type SeasonResetPlan = {
     seasonsBefore: string;
     seasonsAfter: string;
   }>;
+  /** Current-name rows this reset leaves alone. Any other current row means the sheet changed after the review. */
+  otherCurrentRows: Array<{ sheetRow: number; discordId: string }>;
   /** Players given this season's tag. */
   stampedPlayers: number;
 };

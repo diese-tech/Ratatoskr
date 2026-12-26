@@ -1,7 +1,8 @@
 import { LeagueMutationValidationError } from './leagueOperations.js';
 import { SEASON_TAG_COLUMN, seasonTag, type SeasonCell, type SeasonResetPlan } from './seasonPlans.js';
 
-const ACTIVE_STATUSES = new Set(['Captain', 'Player', 'Free Agent']);
+export const CURRENT_NAME_STATUS = 'Current Discord Name';
+export const ACTIVE_STATUSES = new Set(['Captain', 'Player', 'Free Agent']);
 
 const text = (cell: SeasonCell | undefined): string => String(cell ?? '').trim();
 
@@ -53,12 +54,13 @@ export function buildSeasonResetPlan(input: {
 
   const seen = new Set<string>();
   const nameRows: SeasonResetPlan['nameRows'] = [];
+  const otherCurrentRows: SeasonResetPlan['otherCurrentRows'] = [];
   let stampedPlayers = 0;
   for (const [index, row] of input.names.slice(1).entries()) {
     const sheetRow = index + 6;
     const seasonsBefore = text(row[11]);
     addTag(seasonsBefore, '', sheetRow); // every filled cell must be a valid list
-    if (text(row[3]) !== 'Current Discord Name') continue;
+    if (text(row[3]) !== CURRENT_NAME_STATUS) continue;
     const discordId = text(row[0]);
     if (discordId) {
       if (seen.has(discordId))
@@ -74,6 +76,7 @@ export function buildSeasonResetPlan(input: {
     if (inSeason) stampedPlayers += 1;
     if (active || seasonsAfter !== seasonsBefore)
       nameRows.push({ sheetRow, discordId, statusBefore, statusAfter, seasonsBefore, seasonsAfter });
+    else otherCurrentRows.push({ sheetRow, discordId });
   }
-  return { seasonNumber: input.seasonNumber, archiveTab: `${tag} Rosters`, rosterRows, nameRows, stampedPlayers };
+  return { seasonNumber: input.seasonNumber, archiveTab: `${tag} Rosters`, rosterRows, nameRows, otherCurrentRows, stampedPlayers };
 }

@@ -47,7 +47,8 @@ function world() {
   const discord = {
     async getMembers() { return [{ discordId: 'one', displayName: 'One', roleIds: [...held] }]; },
     async assertSeasonRoleOwnership() {},
-    async removeSeasonRoles(_id: string, roles: string[]) {
+    async removeSeasonRoles(_id: string, roles: string[], beforeWrite: () => Promise<void>) {
+      await beforeWrite();
       const had = roles.some((id) => held.has(id)); roles.forEach((id) => held.delete(id));
       return had ? 'removed' as const : 'already-clear' as const;
     },

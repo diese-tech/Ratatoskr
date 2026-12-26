@@ -147,3 +147,17 @@ test('access lost during the last sheet read stops the reset before any write', 
   await assert.rejects(service.applyReset(plan, async () => { if (++checks === 2) throw new Error('access lost'); }), /access lost/);
   assert.deepEqual(gateway.writes, []);
 });
+
+test('a name row replaced after the review stops the reset without changing it', async () => {
+  for (const change of [
+    (names: Rows) => { names[1]![3] = 'Previous Name'; names.push(['1', 'new', 'new', 'Current Discord Name', 'Asgard', 'F', 'Player']); },
+    (names: Rows) => { names.push(['3', 'p3', '', 'Current Discord Name', 'Asgard', '', 'Inactive']); },
+  ]) {
+    const gateway = new FakeGateway();
+    const service = new SeasonSheetsService(gateway, 'admin');
+    const plan = await service.previewReset({ seasonNumber: 1, startedAt: null });
+    change(gateway.tabs.get('Player Name History')!);
+    await assert.rejects(service.applyReset(plan, async () => {}), LeagueSheetDriftError);
+    assert.deepEqual(gateway.writes, []);
+  }
+});
