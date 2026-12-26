@@ -130,6 +130,8 @@ export function auditLeagueRoster(
     allowAbsentRosterMemberId?: string; allowDiscordNameRepairMemberId?: string; allowReinstatementMemberId?: string;
     /** Other players who left the server are their own exits; they do not make this exit unsafe. */
     allowAbsentMembers?: boolean;
+    /** Players this change moves. Anyone else's Discord name differing from their agreeing records is ignored. */
+    nameMismatchOnlyFor?: readonly string[];
   } = {},
 ): string[] {
   const issues: string[] = [];
@@ -245,7 +247,8 @@ export function auditLeagueRoster(
     if (!member || discordId === options.allowReinstatementMemberId) continue;
     const managedRows = [rosterById.get(discordId), layeredById.get(discordId)].filter((row) => row !== undefined);
     const managedNamesAgree = managedRows.every((row) => row.player === rows[0]!.currentLeagueName);
-    const expectedDiscordRename = discordId === options.allowDiscordNameRepairMemberId && managedNamesAgree;
+    const expectedDiscordRename = managedNamesAgree && (discordId === options.allowDiscordNameRepairMemberId
+      || (options.nameMismatchOnlyFor !== undefined && !options.nameMismatchOnlyFor.includes(discordId)));
     if (!expectedDiscordRename
       && (rows[0]!.currentLeagueName !== member.displayName.trim() || managedRows.some((row) => row.player !== member.displayName.trim()))) {
       issues.push(`Managed player names for ${discordId} do not match the current Discord display name.`);

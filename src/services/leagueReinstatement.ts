@@ -197,7 +197,7 @@ export class LeagueReinstatementService {
       ?? await sheets.load(await discord.getMembers!(members.observation ? { observation: true } : undefined), freeAgentRoleId);
     const plan = await buildVerifiedTransactionIntent({ db, guildId, sheets, selections, loaded });
     const details = plan.reinstatement!;
-    const auditIssues = auditLeagueRoster(loaded.snapshot, { allowReinstatementMemberId: selection.playerId });
+    const auditIssues = auditLeagueRoster(loaded.snapshot, { allowReinstatementMemberId: selection.playerId, nameMismatchOnlyFor: [selection.playerId] });
     if (auditIssues.length) console.error('Reinstatement preview roster audit failed', { guildId, playerId: selection.playerId, issues: auditIssues });
     details.blockers.push(...humanizeLeagueAuditIssues(loaded.snapshot, auditIssues));
     try {

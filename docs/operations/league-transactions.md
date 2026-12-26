@@ -39,7 +39,8 @@ League rules protect each captain's first four draft picks (rounds 1–4; the `C
 
 - Every confirmed mutation runs a complete Discord/private-sheet/public-sheet audit.
 - Ratatoskr runs the same read-only comparison after startup and daily at **6:00 AM America/New_York**. This requires no administrator action and follows EST/EDT automatically.
-- Departure may resolve the selected player's expected absence; every unrelated absent player or other inconsistency still blocks the command.
+- Departure may resolve the selected player's expected absence; other players who also left do not block it, but any other inconsistency does.
+- Another player's Discord name not matching their records never blocks a transaction. It stays listed under Roster problems. A mismatch on a player being moved still blocks.
 - Every confirmed mutation re-reads the managed sheet values and player roles immediately before changing anything.
 - A mismatch stops the command; Ratatoskr does not normalize or overwrite the unexpected value. It records one durable reconciliation ticket and refreshes the League Ops status panel.
 - Current Rosters updates are row-targeted. Unrelated rows, internal blanks, and manually maintained cells on unrelated rows are preserved.

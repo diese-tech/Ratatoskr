@@ -136,7 +136,7 @@ export async function validateOneWayTradePreview(
   sheets: Pick<LeagueSheetsPort, 'prepare' | 'assertOneWayTradeDestination'>,
   discord: Pick<LeagueDiscordPort, 'validateOneWayTradeRoles' | 'validateDisplayName'>,
 ): Promise<void> {
-  const issues = auditLeagueRoster(loaded.snapshot);
+  const issues = auditLeagueRoster(loaded.snapshot, { nameMismatchOnlyFor: plan.playerIds });
   if (issues.length) {
     console.error('One-way trade preview roster audit failed:', issues);
     throw new LeagueMutationValidationError(humanizeLeagueAuditIssues(loaded.snapshot, issues).slice(0, 3).join(' '));
@@ -436,15 +436,14 @@ export async function executeLeagueTransaction(input: ExecuteLeagueTransactionIn
     }
     const outgoingPlayerIsAbsent = (plan.kind === 'departure' || plan.kind === 'self-drop')
       && !plan.discordRoleChanges.some((change) => change.discordId === plan.playerIds[0]);
+    const isExit = plan.kind === 'departure' || plan.kind === 'self-drop';
+    const ownExceptions = plan.kind === 'reinstatement' ? { allowReinstatementMemberId: plan.playerIds[0] }
+      : isExit ? { allowAbsentRosterMemberId: plan.playerIds[0] }
+      : plan.kind === 'rename' ? { allowDiscordNameRepairMemberId: plan.playerIds[0] }
+      : {};
     const issues = humanizeLeagueAuditIssues(
       loaded.snapshot,
-      auditLeagueRoster(loaded.snapshot,
-        plan.kind === 'reinstatement' ? { allowReinstatementMemberId: plan.playerIds[0] }
-          : plan.kind === 'departure' || plan.kind === 'self-drop'
-          ? { allowAbsentRosterMemberId: plan.playerIds[0], allowAbsentMembers: true }
-          : plan.kind === 'rename'
-            ? { allowDiscordNameRepairMemberId: plan.playerIds[0] }
-            : {}),
+      auditLeagueRoster(loaded.snapshot, { ...ownExceptions, allowAbsentMembers: isExit, nameMismatchOnlyFor: plan.playerIds }),
     );
     if (issues.length) {
       recordLeagueAudit(input.db, { guildId: input.guildId, auditDate, status: 'failed', issues });
@@ -455,10 +454,9 @@ export async function executeLeagueTransaction(input: ExecuteLeagueTransactionIn
       );
     }
     const auditPassDeferredUntilMutation = plan.kind === 'rename' || plan.kind === 'reinstatement' || outgoingPlayerIsAbsent;
-    // Other departed players were tolerated above, so this exit must not report the whole roster as clean.
-    const otherPlayersAbsent = (plan.kind === 'departure' || plan.kind === 'self-drop')
-      && auditLeagueRoster(loaded.snapshot, { allowAbsentRosterMemberId: plan.playerIds[0] }).length > 0;
-    if (!auditPassDeferredUntilMutation && !otherPlayersAbsent) {
+    // Other players' absences and Discord names were tolerated above, so this change must not report the whole roster as clean.
+    const otherProblemsRemain = auditLeagueRoster(loaded.snapshot, ownExceptions).length > 0;
+    if (!auditPassDeferredUntilMutation && !otherProblemsRemain) {
       recordLeagueAudit(input.db, { guildId: input.guildId, auditDate, status: 'passed', issues: [] });
     }
     try {
@@ -466,7 +464,7 @@ export async function executeLeagueTransaction(input: ExecuteLeagueTransactionIn
     } catch (error) {
       throw openReconciliationTicket(input, auditDate, error);
     }
-    if (!auditPassDeferredUntilMutation && !otherPlayersAbsent) resolveOpenLeagueReconciliationTickets(input.db, input.guildId);
+    if (!auditPassDeferredUntilMutation && !otherProblemsRemain) resolveOpenLeagueReconciliationTickets(input.db, input.guildId);
     if (input.expectedPlanFingerprint
       && leagueTransactionPlanFingerprint(plan) !== input.expectedPlanFingerprint) {
       throw new LeagueTransactionPreviewChangedError(plan);
@@ -614,7 +612,7 @@ export async function executeLeagueTransaction(input: ExecuteLeagueTransactionIn
         throw errorWithReference(error, reference);
       }
     }
-    if (auditPassDeferredUntilMutation && !otherPlayersAbsent) {
+    if (auditPassDeferredUntilMutation && !otherProblemsRemain) {
       recordLeagueAudit(input.db, { guildId: input.guildId, auditDate, status: 'passed', issues: [] });
       resolveOpenLeagueReconciliationTickets(input.db, input.guildId);
     }

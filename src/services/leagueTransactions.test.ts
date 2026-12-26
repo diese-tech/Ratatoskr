@@ -499,6 +499,45 @@ test('departure is not blocked by other players who also left, but does not repo
   f.db.close();
 });
 
+test('another player\'s Discord name mismatch does not block a move, but the roster is not reported clean', async () => {
+  for (const kind of ['trade', 'departure'] as const) {
+    const f = fixture();
+    f.current.discordMembers.find((member) => member.discordId === 'free')!.displayName = 'HolidayName';
+    if (kind === 'departure') f.current.discordMembers = f.current.discordMembers.filter((member) => member.discordId !== 'one');
+    const ticket = createOrGetLeagueReconciliationTicket(f.db, { reference: 'YSL-TKT-NAME', guildId: 'guild', actorUserId: 'admin', fingerprint: 'name', summary: 'name' });
+    const result = await executeLeagueTransaction({
+      db: f.db, operationScope: f.db, guildId: 'guild', actorUserId: 'admin', actorName: 'Admin',
+      freeAgentRoleId: 'free-agent', now: new Date('2026-09-30T17:00:00-04:00'), sheets: f.sheets, discord: f.discord,
+      buildPlan: (current) => kind === 'trade' ? buildTradePlan(current, 'one', 'two') : buildDeparturePlan(current, 'one'),
+    });
+    assert.equal(getLeagueTransaction(f.db, result.reference)?.kind, kind);
+    assert.equal(f.events.includes('sheet-apply'), true);
+    assert.equal(hasSuccessfulLeagueAudit(f.db, 'guild', '2026-09-30'), false, 'the name still needs review');
+    assert.equal(getLeagueReconciliationTicket(f.db, ticket.reference)?.status, 'open');
+    f.db.close();
+  }
+});
+
+test('a name mismatch still blocks when it is on a moved player or between our own records', async () => {
+  for (const drift of [
+    (current: LeagueSnapshot) => { current.discordMembers.find((member) => member.discordId === 'two')!.displayName = 'HolidayName'; },
+    (current: LeagueSnapshot) => { current.rosters.push({ ...current.rosters[1]!, sheetRow: 8, discordId: 'three', player: 'Wrong' });
+      current.names.push({ ...current.names[1]!, sheetRow: 9, discordId: 'three', currentLeagueName: 'Three', knownName: 'Three' });
+      current.discordMembers.push({ discordId: 'three', displayName: 'Three', roleIds: ['team-b', 'division'] });
+      current.publicRosters.Vanaheim!.teams.B = ['Two', 'Three']; },
+  ]) {
+    const f = fixture();
+    drift(f.current);
+    await assert.rejects(executeLeagueTransaction({
+      db: f.db, operationScope: f.db, guildId: 'guild', actorUserId: 'admin', actorName: 'Admin',
+      freeAgentRoleId: 'free-agent', now: new Date('2026-09-30T17:00:00-04:00'), sheets: f.sheets, discord: f.discord,
+      buildPlan: (current) => buildTradePlan(current, 'one', 'two'),
+    }), /made no changes.*league audit failed/i);
+    assert.deepEqual(f.events, []);
+    f.db.close();
+  }
+});
+
 test('departure still blocks a roster problem that is not another departure', async () => {
   const f = fixture();
   f.current.discordMembers = f.current.discordMembers.filter((member) => member.discordId !== 'one');
