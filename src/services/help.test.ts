@@ -64,10 +64,10 @@ test('admin help documents the read-only season status command', () => {
 });
 
 test('admin help explains the previewed season close lifecycle and preserved Discord channels', () => {
-  const admin = HELP_SECTIONS.find((section) => section.title.includes('Admin Setup'));
-  assert.ok(admin);
-  const close = admin.entries.find((entry) => entry.usage.startsWith('/season close'));
+  const close = HELP_SECTIONS.find((section) => section.title.includes('Season Turnover'))?.entries[0];
   assert.ok(close);
+  assert.ok(close.usage.startsWith('/season close'), 'closing is the first turnover step');
+  assert.match(close.usage, /checked:true/);
   assert.match(close.description, /preview/i);
   assert.match(close.description, /season number/i);
   assert.match(close.description, /archive/i);
